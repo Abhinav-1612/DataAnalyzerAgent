@@ -1,0 +1,125 @@
+# InsightForge AI
+
+InsightForge AI is a data analytics workspace for uploading CSV and Excel files, profiling and cleaning data, asking questions in natural language, and producing validated analyses and visualizations. The backend now supports CSV/XLSX ingestion, preserves uploaded source files, stores normalized Parquet data, and returns deterministic dataset profiles.
+
+## Tech stack
+
+- **Frontend:** React 19, JavaScript/JSX, Vite, Tailwind CSS v4, React Router, Axios, Plotly.js, and Lucide React.
+- **Backend:** Python, FastAPI, Pydantic Settings, SQLAlchemy, SQLite, structured JSON logging, Pandas, NumPy, PyArrow/Parquet, and openpyxl.
+- **Planned analytics stack:** DuckDB, Groq, and LangGraph will be introduced in later phases.
+
+## Directory structure
+
+```text
+.
+├── backend/
+│   ├── app/
+│   │   ├── agents/          # logical agent roles (later phase)
+│   │   ├── api/             # health and dataset API routes
+│   │   ├── core/            # shared infrastructure helpers
+│   │   ├── database/        # engine, session, and initialization
+│   │   ├── graph/           # workflow orchestration (later phase)
+│   │   ├── models/          # Dataset and Conversation SQLAlchemy models
+│   │   ├── schemas/         # Pydantic API schemas
+│   │   ├── services/        # ingestion, storage, and profiling
+│   │   ├── tools/           # deterministic analysis tools (later phase)
+│   │   ├── utils/           # structured logging
+│   │   └── main.py          # FastAPI app and lifespan
+│   ├── storage/             # local uploads/artifacts
+│   ├── tests/               # API tests and CSV/XLSX fixtures
+│   ├── API.md               # dataset endpoint reference and sample responses
+│   ├── config.py
+│   ├── requirements.txt
+│   └── .env.example
+└── frontend/
+    ├── public/
+    ├── src/
+    │   ├── assets/ components/ context/ hooks/ charts/ layouts/
+    │   ├── pages/ services/ styles/ utils/
+    │   ├── App.jsx
+    │   └── main.jsx
+    ├── .env.example
+    └── package.json
+```
+
+## Requirements
+
+- Python 3.10 or newer
+- Node.js 20.19 or newer and npm
+
+## Environment setup
+
+### Backend
+
+From the repository root, create and activate a virtual environment, install dependencies, and copy the example settings:
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+On macOS or Linux, activate with `source .venv/bin/activate` and copy settings with `cp .env.example .env`.
+
+`backend/.env.example` contains only safe defaults. Add a Groq key to your local `backend/.env` when a later phase enables LLM features. The key is read by the backend and is never placed in the frontend environment.
+
+### Frontend
+
+In a second terminal:
+
+```powershell
+cd frontend
+npm install
+Copy-Item .env.example .env.local
+```
+
+Set `VITE_API_BASE_URL` in `frontend/.env.local` if the API is hosted somewhere other than `http://localhost:8000/api`. Vite variables are public to browser code; never put secrets in this file.
+
+## Start the applications
+
+Run the backend from the `backend` directory so its local `.env` and SQLite file are found there:
+
+```powershell
+python -m uvicorn app.main:app --reload
+```
+
+Run the frontend from the `frontend` directory:
+
+```powershell
+npm run dev
+```
+
+Open the Vite URL printed in the terminal (normally `http://localhost:5173`). FastAPI documentation is at `http://localhost:8000/docs`.
+
+## Health endpoint
+
+`GET http://localhost:8000/api/health` returns:
+
+```json
+{
+  "status": "healthy",
+  "application": "InsightForge AI"
+}
+```
+
+The FastAPI lifespan initializes `datasets` and `conversations` tables in the configured database before serving requests. The default is `backend/insightforge.db` when started using the command above. Dataset source files and normalized Parquet files are saved under `backend/storage/datasets/`.
+
+## Dataset upload and profiling
+
+Upload a CSV or XLSX file using `POST /api/datasets/upload`. The upload response contains dataset metadata and the complete profile. List, retrieve, preview, profile, and delete routes are also available under `/api/datasets`. See [backend/API.md](backend/API.md) for endpoint documentation and sample responses.
+
+The default upload limit is 50 MiB. Configure it with `MAX_UPLOAD_SIZE_MB` in `backend/.env`. CSV delimiter and common encoding detection, duplicate header normalization, empty/malformed file handling, and original file preservation are included.
+
+Run backend tests from the `backend` directory:
+
+```powershell
+python -m pytest
+```
+
+## Architecture and status
+
+The backend also supports deterministic cleaning recommendations, previews, approved transformations, and version history. An approved restore creates a new version using the initial dataset, and the uploaded source file stays intact. Use the [cleaning API walkthrough](backend/API.md#dataset-cleaning) to try the workflow.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries and future phases. Semantic column interpretation, analytical question execution, agent workflows, charts, and reports remain future work.

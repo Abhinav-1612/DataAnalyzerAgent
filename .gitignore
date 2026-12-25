@@ -1,0 +1,25 @@
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.db
+backend/.venv/
+.venv/
+.pytest_cache/
+backend/.pytest_cache/
+
+# Node
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Generated data and logs
+backend/storage/*
+!backend/storage/.gitkeep
+*.log
