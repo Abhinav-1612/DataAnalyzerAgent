@@ -3,6 +3,7 @@
 from langgraph.graph import END, START, StateGraph
 
 from app.agents import workflow_agents as agent
+from app.agents import natural_analytics
 from app.graph.state import WorkflowContext, WorkflowState
 
 
@@ -31,7 +32,22 @@ def _semantic_route(state: WorkflowState) -> str:
 def _execution_route(state: WorkflowState) -> str:
     if "terminal_status" in state:
         return "finalize"
-    return "visualization" if state.get("visualize") else "critic"
+    return "visualization" if state.get("visualize") else "compose" if state["task"] == "analytics" else "critic"
+
+
+def _after_visualization(state: WorkflowState) -> str:
+    if "terminal_status" in state:
+        return "finalize"
+    return "compose" if state["task"] == "analytics" else "critic"
+
+
+def _after_critic(state: WorkflowState) -> str:
+    if "terminal_status" not in state:
+        if state.get("repair_target") == "visualization":
+            return "visualization"
+        if state.get("repair_target") == "explanation":
+            return "compose"
+    return "finalize"
 
 
 def _unless_stopped(destination: str):
@@ -52,6 +68,7 @@ def compile_workflow(checkpointer):
         ("plan_query", agent.PLANNER, "plan_analysis", agent.planning),
         ("execute", agent.EXECUTION, "execute_allowlisted_plan", agent.execution),
         ("visualization", agent.VISUALIZATION, "build_plotly_spec", agent.visualization),
+        ("compose", agent.SUPERVISOR, "compose_analytical_answer", natural_analytics.compose),
         ("critic", agent.CRITIC, "independently_verify_result", agent.critic),
         ("finalize", agent.SUPERVISOR, "release_result", agent.finalize),
     ):
@@ -75,8 +92,9 @@ def compile_workflow(checkpointer):
     graph.add_conditional_edges("apply_cleaning", _unless_stopped("semantic"), ["semantic", "finalize"])
     graph.add_conditional_edges("semantic", _semantic_route, ["plan_query", "finalize"])
     graph.add_conditional_edges("plan_query", _unless_stopped("execute"), ["execute", "finalize"])
-    graph.add_conditional_edges("execute", _execution_route, ["visualization", "critic", "finalize"])
-    graph.add_conditional_edges("visualization", _unless_stopped("critic"), ["critic", "finalize"])
-    graph.add_edge("critic", "finalize")
+    graph.add_conditional_edges("execute", _execution_route, ["visualization", "compose", "critic", "finalize"])
+    graph.add_conditional_edges("visualization", _after_visualization, ["compose", "critic", "finalize"])
+    graph.add_conditional_edges("compose", _unless_stopped("critic"), ["critic", "finalize"])
+    graph.add_conditional_edges("critic", _after_critic, ["visualization", "compose", "finalize"])
     graph.add_edge("finalize", END)
     return graph.compile(checkpointer=checkpointer)

@@ -30,6 +30,9 @@ class WorkflowState(TypedDict, total=False):
     previous_analytics: dict
     analytics_result: dict
     analytics_chart: list[dict]
+    analytics_figure: dict | None
+    analytics_chart_note: str | None
+    analytics_draft: dict
     analytics_assumptions: list[str]
     analytics_selection: dict | None
     execution_result: dict
@@ -43,6 +46,9 @@ class WorkflowState(TypedDict, total=False):
     ai_cleaning: bool
     visualize: bool
     explain: bool
+    preferred_visualization: str | None
+    repair_target: str | None
+    repair_history: list[str]
     terminal_status: WorkflowStatus
     final_result: dict
 

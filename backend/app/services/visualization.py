@@ -1,0 +1,256 @@
+"""Select factual Plotly encodings and validate their rendered channels."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from html import escape
+from math import isfinite
+
+from app.schemas.analytics import AnalyticalPlan
+from app.schemas.visualization import ChartKind, PlotlyFigure
+
+COLORS = ["#2563eb", "#0f766e", "#c2410c", "#7c3aed", "#be185d", "#0369a1"]
+
+
+@dataclass
+class Encoding:
+    kind: ChartKind
+    traces: list[dict]
+    title: str
+    x: str = ""
+    y: str = ""
+    suffix: str = ""
+    note: str | None = None
+
+
+def label(value) -> str:
+    return "(missing)" if value is None else escape(str(value))
+
+
+def _group(values) -> str:
+    return " | ".join(map(label, values))
+
+
+def _number(value) -> bool:
+    return isinstance(value, (float, int)) and not isinstance(value, bool) and isfinite(value)
+
+
+def _bar(labels, values, counts, title, x, y, preference, suffix="") -> Encoding:
+    if preference == "horizontal_bar" or (preference == "auto" and len(labels) > 10):
+        return Encoding("horizontal_bar", [{"type": "bar", "orientation": "h", "x": values, "y": labels, "customdata": counts}],
+                        title, y, x, suffix)
+    return Encoding("bar", [{"type": "bar", "x": labels, "y": values, "customdata": counts}], title, x, y, suffix)
+
+
+def _heatmap(x, y, cells, *, correlation=False, title, axes) -> Encoding | None:
+    if not 2 <= len(x) <= 12 or not 2 <= len(y) <= 12:
+        return None
+    z = [[cells.get((a, b), (None, None))[0] for a in x] for b in y]
+    if not any(_number(value) for row in z for value in row):
+        return None
+    counts = [[cells.get((a, b), (None, None))[1] for a in x] for b in y]
+    return Encoding("correlation_heatmap" if correlation else "heatmap",
+                    [{"type": "heatmap", "x": list(map(label, x)), "y": list(map(label, y)), "z": z, "customdata": counts}],
+                    title, *axes)
+
+
+def _distribution(plan, result, preference):
+    series = result["rows"] if plan.group_by else [{
+        "group": plan.metric, "bins": result["rows"], "observations": result["observations"], "box": result.get("box"),
+    }]
+    metric = label(plan.metric)
+    if preference == "box" and all(row["box"] for row in series):
+        trace = {"type": "box", "x": [label(row["group"]) for row in series],
+                 "customdata": [row["observations"] for row in series],
+                 **{key: [row["box"][key] for row in series] for key in ("q1", "median", "q3", "lowerfence", "upperfence")}}
+        return Encoding("box", [trace], f"Distribution of {metric}", label(plan.group_by[0]) if plan.group_by else "Measure", metric)
+    traces = [{"type": "bar", "name": label(row["group"]),
+               "x": [f"{item['lower']:.6g} – {item['upper']:.6g}" for item in row["bins"]],
+               "y": [item["count"] for item in row["bins"]],
+               "customdata": [[item["lower"], item["upper"]] for item in row["bins"]]} for row in series]
+    return Encoding("histogram", traces, f"Distribution of {metric}", f"{metric} bin", "Count")
+
+
+def _correlation(plan, result, preference):
+    rows = result["rows"]
+    if plan.operation == "correlation_matrix" or preference in {"heatmap", "correlation_heatmap"}:
+        names = result.get("matrix_columns", [plan.metric, plan.comparison_metric])
+        cells = {}
+        for row in rows:
+            a, b = row["metric"], row["comparison_metric"]
+            cells[a, b] = cells[b, a] = (row["correlation"], row["paired_rows"])
+            if plan.operation == "correlation" and row["correlation"] is not None:
+                cells[a, a] = cells[b, b] = (1.0, row["paired_rows"])
+        return _heatmap(names, names, cells, correlation=True, title="Pearson correlations", axes=("Measure", "Measure"))
+    points = result.get("points", [])
+    x, y = label(plan.metric), label(plan.comparison_metric)
+    if points and preference in {"auto", "scatter"}:
+        return Encoding("scatter", [{"type": "scatter", "mode": "markers", "x": [p[0] for p in points],
+                                     "y": [p[1] for p in points]}], f"{x} vs {y}", x, y)
+    row = rows[0]
+    return _bar([f"{x} vs {y}"], [row["correlation"]], [row["paired_rows"]], "Pearson correlation",
+                "Measure pair", "Pearson r", preference) if row["correlation"] is not None else None
+
+
+def _aggregate(plan, result, preference):
+    groups, rows = result["group_by"], result["rows"]
+    numeric = [row for row in rows if _number(row["value"])]
+    if not numeric:
+        return None
+    scale = 100 if plan.aggregation == "percentage" else 1
+    suffix = "%" if scale == 100 else ""
+    title = plan.aggregation.replace("_", " ").capitalize() + (f" of {label(plan.metric)}" if plan.metric else "")
+    if not groups:
+        return Encoding("indicator", [{"type": "indicator", "mode": "number", "value": numeric[0]["value"] * scale}],
+                        title, suffix=suffix)
+    if preference == "heatmap" and len(groups) == 2:
+        x = list(dict.fromkeys(row["groups"][0] for row in rows))
+        y = list(dict.fromkeys(row["groups"][1] for row in rows))
+        cells = {tuple(r["groups"]): (r["value"] * scale if _number(r["value"]) else None, r["observations"]) for r in rows}
+        heatmap = _heatmap(x, y, cells, title=title + (f" ({suffix})" if suffix else ""), axes=tuple(map(label, groups)))
+        if heatmap:
+            return heatmap
+    timeline = plan.operation == "time_series"
+    ordered = timeline or (len(groups) == 1 and all(_number(r["groups"][0]) for r in numeric))
+    if ordered and (preference in {"line", "area", "scatter"} or (timeline and preference == "auto")):
+        partitions = defaultdict(list)
+        for row in rows if timeline else numeric:
+            if row["groups"][0] is not None:
+                partitions[tuple(row["groups"][1:])].append(row)
+        if 0 < len(partitions) <= 12:
+            traces = []
+            for group, items in partitions.items():
+                items.sort(key=lambda item: item["groups"][0])
+                trace = {"type": "scatter", "name": _group(group) if group else title,
+                         "mode": "markers" if preference == "scatter" else "lines+markers",
+                         "x": [row["groups"][0] for row in items],
+                         "y": [row["value"] * scale if _number(row["value"]) else None for row in items],
+                         "customdata": [row["observations"] for row in items]}
+                if preference == "area":
+                    trace["fill"] = "tozeroy"
+                traces.append(trace)
+            return Encoding("time_series" if preference == "auto" else preference, traces, title, label(groups[0]), title, suffix)
+    labels = [_group(row["groups"]) for row in numeric]
+    if len(set(labels)) != len(labels):
+        labels = [f"{text} (group {i})" for i, text in enumerate(labels, 1)]
+    values = [row["value"] * scale for row in numeric]
+    counts = [row["observations"] for row in numeric]
+    if preference in {"pie", "donut"} and (
+        len(groups) == 1 and 2 <= len(values) <= 8 and len(rows) == len(numeric)
+        and plan.aggregation in {"count_rows", "count", "sum"} and sum(counts) == result["matched_rows"]
+        and min(values) >= 0 and any(values)
+    ):
+        return Encoding(preference, [{"type": "pie", "labels": labels, "values": values,
+                                      "customdata": counts, "hole": .48 if preference == "donut" else 0}], title)
+    encoding = _bar(labels, values, counts, title, ", ".join(map(label, groups)), title, preference, suffix)
+    if preference not in {"auto", "bar", "horizontal_bar"}:
+        encoding.note = ("A part-to-whole chart requires a complete, non-negative additive measure."
+                         if preference in {"pie", "donut"} else "The requested chart does not fit the result dimensions.")
+    return encoding
+
+
+def select_encoding(plan: AnalyticalPlan, result: dict, preference=None) -> Encoding | None:
+    preference = preference or plan.visualization
+    rows = result["rows"]
+    if preference in {"none", "table"} or not rows:
+        return None
+    if plan.operation == "distribution":
+        return _distribution(plan, result, preference)
+    if plan.operation in {"correlation", "correlation_matrix"}:
+        return _correlation(plan, result, preference)
+    if plan.operation == "missingness":
+        if not any(_number(row["missing_percentage"]) for row in rows):
+            return None
+        return _bar([label(r["column"]) for r in rows], [r["missing_percentage"] for r in rows], [r["rows"] for r in rows],
+                    "Missing values by column", "Column", "Missing", preference, "%")
+    if plan.operation == "welch_test":
+        return _bar([label(r["group"]) for r in rows], [r["mean"] for r in rows], [r["observations"] for r in rows],
+                    f"Group means of {label(plan.metric)}", label(plan.group_by[0]), "Mean", preference)
+    if plan.operation == "outliers":
+        return Encoding("scatter", [{"type": "scatter", "mode": "markers", "x": [r["row_index"] for r in rows],
+                                     "y": [r["value"] for r in rows]}], f"Potential outliers in {label(plan.metric)}",
+                        "Dataset row index", label(plan.metric))
+    return _aggregate(plan, result, preference)
+
+
+def _hover(encoding: Encoding, trace: dict) -> str:
+    if trace["type"] == "pie":
+        return "%{label}<br>Value: %{value:.5g}<br>Share: %{percent}<br>Observations: %{customdata}<extra></extra>"
+    if trace["type"] == "heatmap":
+        return "%{y} × %{x}<br>Value: %{z:.5g}<br>Observations: %{customdata}<extra></extra>"
+    if trace["type"] == "box":
+        return "%{x}<br>Median: %{median:.5g}<br>Observations: %{customdata}<extra></extra>"
+    if encoding.kind == "histogram":
+        return "%{customdata[0]:.5g} – %{customdata[1]:.5g}<br>Count: %{y}<extra></extra>"
+    value = "%{y:.5g}" if encoding.kind != "horizontal_bar" else "%{x:.5g}"
+    category = "%{x}" if encoding.kind != "horizontal_bar" else "%{y}"
+    counts = "<br>Observations: %{customdata}" if "customdata" in trace else ""
+    return f"{category}<br>{value}{encoding.suffix}{counts}<extra></extra>"
+
+
+def _layout(encoding: Encoding) -> dict:
+    layout = {"title": {"text": encoding.title}, "autosize": True, "margin": {"l": 55, "r": 32, "t": 52, "b": 52},
+              "showlegend": len(encoding.traces) > 1 or encoding.kind in {"pie", "donut"}, "legend": {"orientation": "h"}}
+    for axis, title in (("xaxis", encoding.x), ("yaxis", encoding.y)):
+        if title:
+            layout[axis] = {"title": {"text": title}, "automargin": True}
+    value_axis = "xaxis" if encoding.kind == "horizontal_bar" else "yaxis"
+    if encoding.suffix and value_axis in layout:
+        layout[value_axis]["ticksuffix"] = encoding.suffix
+    if encoding.kind == "horizontal_bar":
+        layout["yaxis"]["autorange"] = "reversed"
+    if encoding.kind == "histogram" and len(encoding.traces) > 1:
+        layout["barmode"] = "group"
+    return layout
+
+
+def _trace_layout(encoding: Encoding, trace: dict, index: int) -> dict:
+    kind = trace["type"]
+    if kind == "indicator":
+        return {"number": {"suffix": encoding.suffix, "valueformat": ".5g"}}
+    style = {"hovertemplate": _hover(encoding, trace)}
+    if kind == "heatmap":
+        style.update(colorscale="RdBu" if encoding.kind == "correlation_heatmap" else "Blues", hoverongaps=False)
+        if encoding.kind == "correlation_heatmap":
+            style.update(zmin=-1, zmax=1)
+    elif kind == "pie":
+        style.update(marker={"colors": COLORS}, sort=False)
+    else:
+        style["marker"] = {"color": COLORS[index % len(COLORS)]}
+    if kind == "scatter":
+        style["connectgaps"] = False
+    if kind == "box":
+        style["boxpoints"] = False
+    return style
+
+
+def build_figure(plan: AnalyticalPlan, result: dict, preference=None) -> tuple[dict | None, str | None]:
+    encoding = select_encoding(plan, result, preference)
+    if encoding is None:
+        return None, None
+    traces = [{**base, **_trace_layout(encoding, base, i)} for i, base in enumerate(encoding.traces)]
+    return PlotlyFigure(kind=encoding.kind, data=traces, layout=_layout(encoding),
+                        config={"responsive": True, "displaylogo": False}).model_dump(mode="json"), encoding.note
+
+
+def verify_figure(plan: AnalyticalPlan, result: dict, figure: dict | None, preference=None) -> bool:
+    """Check the exact channels expected from the already verified analytical data."""
+    expected = select_encoding(plan, result, preference)
+    if expected is None:
+        return figure is None
+    if figure is None:
+        return False
+    try:
+        candidate = PlotlyFigure.model_validate(figure)
+    except ValueError:
+        return False
+    if (candidate.kind != expected.kind or candidate.layout != _layout(expected)
+            or candidate.config != {"responsive": True, "displaylogo": False}
+            or len(candidate.data) != len(expected.traces)):
+        return False
+    for i, (trace, source) in enumerate(zip(candidate.data, expected.traces, strict=True)):
+        style = _trace_layout(expected, source, i)
+        if {key: value for key, value in trace.items() if key not in style} != source:
+            return False
+        if any(trace.get(key) != value for key, value in style.items()):
+            return False
+    return True

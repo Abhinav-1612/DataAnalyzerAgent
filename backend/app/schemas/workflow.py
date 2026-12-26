@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.ai import QueryPlan
 from app.schemas.cleaning import CleaningPlan
+from app.schemas.visualization import ChartPreference
 
 WorkflowTask = Literal["prepare", "profile", "semantic", "analyze", "analytics"]
 WorkflowStatus = Literal["running", "requires_selection", "requires_approval", "needs_clarification", "completed", "failed"]
@@ -25,6 +26,7 @@ class WorkflowRequest(BaseModel):
     ai_cleaning: bool = False
     visualize: bool = True
     explain: bool = False
+    preferred_visualization: ChartPreference | None = None
 
     @model_validator(mode="after")
     def check_task(self):
@@ -40,7 +42,9 @@ class WorkflowRequest(BaseModel):
             raise ValueError("Questions, conversations and analysis plans are for analytics workflows.")
         if self.task != "prepare" and (self.cleaning_plan is not None or self.ai_cleaning):
             raise ValueError("Cleaning options belong to dataset preparation.")
-        if self.explain and (self.task != "analyze" or not self.use_ai):
+        if self.preferred_visualization is not None and self.task != "analytics":
+            raise ValueError("Chart preferences belong to natural-language analytics.")
+        if self.explain and (self.task not in {"analyze", "analytics"} or not self.use_ai):
             raise ValueError("AI-assisted explanation requires an analysis workflow with AI enabled.")
         return self
 

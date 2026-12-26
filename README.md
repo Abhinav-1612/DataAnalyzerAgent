@@ -130,4 +130,6 @@ LangGraph now runs dataset preparation and conversational analytics. Preparation
 
 Use the natural-language analytics API to ask ordinary English questions about a dataset. Common questions run locally. The optional Groq planner handles other phrasing, and all plans pass through the same validation and numerical checks. The API supports background runs and follow-up questions about previously returned groups. See the [natural-language analytics walkthrough](backend/API.md#natural-language-analytics).
 
+Analytics responses include responsive Plotly figures when the data supports a chart. The Critic verifies the chart and written answer alongside the numerical results, and the workflow can retry a presentation error once. See [chart selection and validation](backend/API.md#plotly-figures-and-validation).
+
 See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries and future phases. The dashboard integration and report exports remain future work.

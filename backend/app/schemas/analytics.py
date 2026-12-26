@@ -7,9 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
 from app.core.llm.schemas import StrictResult
 from app.schemas.ai import PlanFilter
+from app.schemas.visualization import AnalyticsValidation, ChartPreference, PlotlyFigure
 
 Operation = Literal["aggregate", "group_aggregate", "correlation", "distribution", "time_series",
-                    "period_comparison", "missingness", "outliers", "clarify"]
+                    "period_comparison", "missingness", "outliers", "correlation_matrix", "welch_test", "clarify"]
 Aggregation = Literal["none", "mean", "median", "sum", "min", "max", "count", "count_rows",
                       "count_distinct", "percentage"]
 
@@ -23,12 +24,13 @@ class AnalyticalPlan(StrictResult):
     operation: Operation
     metric: str = ""
     comparison_metric: str = ""
+    correlation_columns: list[str] = Field(default_factory=list)
     group_by: list[str] = Field(default_factory=list)
     aggregation: Aggregation = "none"
     filters: list[PlanFilter] = Field(default_factory=list)
     sort: AnalyticsSort = Field(default_factory=lambda: AnalyticsSort(field="group", direction="none"))
     limit: int = 10
-    visualization: Literal["auto", "bar", "line", "scatter", "histogram", "table", "none"] = "auto"
+    visualization: ChartPreference = "auto"
     output: Literal["auto", "scalar", "table", "summary"] = "auto"
     time_column: str = ""
     time_grain: Literal["none", "year", "quarter", "month", "day"] = "none"
@@ -39,6 +41,7 @@ class AnalyticalPlan(StrictResult):
     bins: int = 10
     outlier_method: Literal["iqr", "zscore"] = "iqr"
     threshold: float = 1.5
+    significance: bool = False
     clarification: str = ""
 
     @model_validator(mode="after")
@@ -47,8 +50,11 @@ class AnalyticalPlan(StrictResult):
             raise ValueError("Result limits, bin counts or outlier thresholds are out of range.")
         if len(self.group_by) > 3 or len(set(self.group_by)) != len(self.group_by) or len(self.filters) > 5:
             raise ValueError("Use up to three distinct group dimensions and five filters.")
+        if len(self.correlation_columns) > 8 or len(set(self.correlation_columns)) != len(self.correlation_columns):
+            raise ValueError("A correlation matrix supports up to eight distinct measures.")
         if any(len(value) > 255 for value in [
-            self.metric, self.comparison_metric, self.time_column, self.positive_value, self.split_at, *self.group_by,
+            self.metric, self.comparison_metric, self.time_column, self.positive_value, self.split_at,
+            *self.group_by, *self.correlation_columns,
         ]):
             raise ValueError("A column or analytical parameter is too long.")
         if self.operation == "clarify" and not self.clarification.strip():
@@ -59,7 +65,7 @@ class AnalyticalPlan(StrictResult):
             raise ValueError("Clarification exceeds 500 characters.")
         if self.output == "auto":
             self.output = "scalar" if self.operation == "aggregate" else (
-                "summary" if self.operation in {"clarify", "correlation", "outliers"} else "table"
+                "summary" if self.operation in {"clarify", "correlation", "outliers", "welch_test"} else "table"
             )
         if self.output == "scalar" and self.operation not in {"aggregate", "correlation"}:
             raise ValueError("A scalar output requires an ungrouped metric or correlation.")
@@ -81,6 +87,8 @@ class AnalyticsRequest(BaseModel):
     conversation_id: int | None = Field(default=None, gt=0)
     background: bool = False
     use_ai: bool = True
+    visualization: ChartPreference | None = None
+    review_interpretation: bool = False
 
 
 class AnalyticsResponse(BaseModel):
@@ -93,6 +101,9 @@ class AnalyticsResponse(BaseModel):
     metric_definition: str = ""
     results: list[dict] = Field(default_factory=list)
     chart_data: list[dict] = Field(default_factory=list)
+    chart: PlotlyFigure | None = None
+    validation: AnalyticsValidation | None = None
+    statistics: dict | None = None
     insights: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)

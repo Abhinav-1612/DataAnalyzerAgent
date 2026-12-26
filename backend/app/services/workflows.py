@@ -162,6 +162,7 @@ def _invoke_initial(graph, dataset: Dataset, db: Session, root: Path, ai: AITask
         "cleaned_dataset_path": dataset.storage_path, "conversation_id": run.conversation_id,
         "user_question": (request.question or "").strip(), "use_ai": request.use_ai,
         "ai_cleaning": request.ai_cleaning, "visualize": request.visualize, "explain": request.explain,
+        "preferred_visualization": request.preferred_visualization,
         "agent_execution_status": [], "errors": [],
         "relevant_message_history": history, "previous_analytics": previous,
     }

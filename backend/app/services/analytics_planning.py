@@ -146,8 +146,13 @@ def _time_filter(column: SemanticColumn, operator: str, value: str) -> list[Plan
 
 
 def _visualization(text: str) -> str:
-    for keyword, value in (("scatter", "scatter"), ("histogram", "histogram"), ("line chart", "line"),
-                           ("bar chart", "bar"), ("table", "table"), ("no chart", "none")):
+    for keyword, value in (
+        ("no chart", "none"), ("no plot", "none"), ("correlation heatmap", "correlation_heatmap"),
+        ("horizontal bar", "horizontal_bar"), ("donut", "donut"), ("doughnut", "donut"),
+        ("pie chart", "pie"), ("area chart", "area"), ("box plot", "box"), ("boxplot", "box"),
+        ("heatmap", "heatmap"), ("scatter", "scatter"), ("histogram", "histogram"),
+        ("line chart", "line"), ("bar chart", "bar"), ("table", "table"),
+    ):
         if keyword in text:
             return value
     return "auto"
@@ -161,7 +166,7 @@ def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -
         return None
     body, filters = parsed
     text = normalized(body)
-    if re.search(r"\b(forecast|predict|caus(?:e|al|ation)|regression|p value|hypothesis test)\b", text):
+    if re.search(r"\b(forecast|predict|caus(?:e|al|ation)|regression)\b", text):
         raise NeedsClarification("This engine supports descriptive analysis. Would you like a trend, comparison, or correlation instead?")
     if re.search(r"\b(or|excluding|except|not including|unless)\b", text):
         return None
@@ -215,16 +220,20 @@ def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -
               "use_previous_selection": cohort}
     measures = [name for name, item in columns.items() if item.role == "numerical_measure"]
     bools = [name for name, item in columns.items() if item.role == "boolean"]
+    group_names = [name for name, item in columns.items() if item.role in DIMENSIONS and 1 <= item.unique_count <= 100]
+    selected_measures = [name for name, _ in _mentions(body, measures)]
+    group_candidates = [name for name, _ in _mentions(body, group_names)]
     # Avoid dropping a scope like "for the West region" from a plan that otherwise looks valid.
     if not (split or between or bound or cohort):
         scope = re.search(r"\b(?:for|in|on|with|within|among) (.+)$", text)
         if scope:
-            suffix = re.sub(r"^(?:the |each |all )| (?:column|with|using|in \d+ bins).*$", "", scope[1])
+            suffix = re.sub(r"^(?:the |each |all )| (?:column|with|using|in \d+ bins|by |across |as (?:a |an )?).*$", "", scope[1])
             recognized = {alias for name in columns for alias in aliases(name)}
             is_bin_count = re.fullmatch(r"\d+ bins", suffix)
             # "Correlated with <measure>" supplies a second measure, not a filter.
             is_display_order = suffix in {"ascending order", "descending order", "alphabetical order", "reverse alphabetical order"}
-            if suffix not in recognized and not is_bin_count and not is_display_order:
+            names_in_matrix = "correlation matrix" in text and len(selected_measures) >= 2 and scope[0].startswith("for ")
+            if suffix not in recognized and not is_bin_count and not is_display_order and not names_in_matrix:
                 return None
     if re.search(r"\b(missing|null|completeness)\b", text):
         if "completeness" in text.split() or "complete" in text.split():
@@ -233,13 +242,29 @@ def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -
         return AnalyticalPlan(operation="missingness", metric=metric, **{
             **common, "sort": sort if ascending else AnalyticsSort(field="result", direction="desc"),
         })
-    if re.search(r"\b(correlat\w*|correlation|pearson)\b", text):
-        selected = [name for name, _ in _mentions(body, measures)]
+    significance = bool(re.search(r"\b(significan\w*|p value|hypothesis test)\b", text))
+    if re.search(r"\b(welch|t test|difference in means)\b", text):
+        if len(selected_measures) != 1 or len(group_candidates) != 1:
+            raise NeedsClarification("Which numerical measure and two-group dimension should the Welch test compare?")
+        return AnalyticalPlan(operation="welch_test", metric=selected_measures[0],
+                              group_by=group_candidates, significance=True, **common)
+    if "correlation matrix" in text or visualization == "correlation_heatmap" or (
+        visualization == "heatmap" and re.search(r"\b(correlat\w*|pearson)\b", text)
+    ):
+        names = selected_measures or measures
+        if not 2 <= len(names) <= 8:
+            raise NeedsClarification("Choose between two and eight numerical measures for the correlation matrix.")
+        return AnalyticalPlan(operation="correlation_matrix", correlation_columns=names, **common)
+    if re.search(r"\b(correlat\w*|correlation|pearson)\b", text) or (visualization == "scatter" and len(selected_measures) == 2):
+        selected = selected_measures
         if len(selected) != 2:
             raise NeedsClarification("Which two numerical measures should I correlate?")
         selected.sort(key=lambda name: min(text.index(alias) for alias in aliases(name) if f" {alias} " in f" {text} "))
-        return AnalyticalPlan(operation="correlation", metric=selected[0], comparison_metric=selected[1], **common)
-    if re.search(r"\b(distribution|histogram|outliers?|unusual|anomal\w*)\b", text):
+        return AnalyticalPlan(operation="correlation", metric=selected[0], comparison_metric=selected[1],
+                              significance=significance, **common)
+    if significance:
+        raise NeedsClarification("Would you like a Pearson correlation test or a Welch comparison of two group means?")
+    if visualization == "box" or re.search(r"\b(distributions?|histogram|outliers?|unusual|anomal\w*)\b", text):
         metric = _one(body, measures, "numerical measure")
         if not metric:
             raise NeedsClarification("Which numerical measure should I inspect?")
@@ -251,7 +276,10 @@ def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -
         threshold = re.search(r"(?:threshold|multiplier)\s+(?:of\s+)?(\d+(?:\.\d+)?)", body, re.I)
         if threshold and not 0 < float(threshold[1]) <= 20:
             raise NeedsClarification("Choose a threshold greater than zero and at most 20.")
-        return AnalyticalPlan(operation="outliers" if outlier else "distribution", metric=metric,
+        groups = group_candidates if not outlier and re.search(r"\b(by|across|between|each)\b", text) else []
+        if len(groups) > 1:
+            raise NeedsClarification("Choose one grouping column for a distribution comparison.")
+        return AnalyticalPlan(operation="outliers" if outlier else "distribution", metric=metric, group_by=groups,
                               bins=int(bins[1]) if bins else 10, outlier_method="zscore" if zscore else "iqr",
                               threshold=float(threshold[1]) if threshold else 3.0 if zscore else 1.5, **common)
 
@@ -268,9 +296,8 @@ def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -
     ) if re.search(regex, text)), None)
     count_rows = bool(re.search(r"\b(how many|count(?: of)?|number of|total) (?:the )?(?:rows|records|observations|entries)\b", text))
     count = re.search(r"\b(how many|count|number of) (?:distinct |unique )?", text)
-    group_names = [name for name, column in columns.items() if column.role in DIMENSIONS and 1 <= column.unique_count <= 100]
     grouping = bool(re.search(r"\b(by|across|per|each|which|compare)\b", text) or rank_words)
-    groups = [name for name, _ in _mentions(body, [name for name in group_names if columns[name].role != "date_time"])] if grouping else []
+    groups = [name for name in group_candidates if columns[name].role != "date_time" or visualization == "heatmap"] if grouping else []
     groups = [name for name in groups if columns[name].role != "boolean" or re.search(
         rf"\b(?:by|across|per|each)\s+{re.escape(normalized(name))}\b", text,
     )]
@@ -357,6 +384,9 @@ def plan_analytics(question: str, profile: SemanticProfile, previous: dict | Non
                 "For percentage use a boolean indicator, or an explicit positive category. "
                 "Never treat a severity index as binary. Set use_previous_selection for references to prior grouped results. "
                 "Use time_series for trends, period_comparison for split periods, and clarify when a metric, filter, "
+                "Use correlation_matrix with 2–8 correlation_columns for an association matrix. Use welch_test with "
+                "one metric and one grouping dimension when asked to test two group means. Set significance true "
+                "only when requesting inference for a single correlation or Welch test. "
                 "denominator or operation is ambiguous. Filters are ANDed. Use empty strings or arrays for unused "
                 "columns and filters, none for unused aggregation, time grain or sort direction, auto for default "
                 "output and visualization, neither for default split inclusion, and 10 for a default limit or bin count. "

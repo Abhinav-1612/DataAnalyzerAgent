@@ -80,7 +80,11 @@ def ask(
     db: Database, root: Storage, ai: Tasks,
 ) -> AnalyticsResponse:
     dataset = _get_or_404(db, dataset_id)
-    spec = WorkflowRequest(task="analytics", question=request.question, conversation_id=request.conversation_id, use_ai=request.use_ai)
+    spec = WorkflowRequest(
+        task="analytics", question=request.question, conversation_id=request.conversation_id, use_ai=request.use_ai,
+        preferred_visualization=request.visualization, explain=request.review_interpretation and request.use_ai,
+        visualize=request.visualization not in {"none", "table"},
+    )
     try:
         if request.background:
             run = reserve_workflow(dataset, db, spec, background=True)

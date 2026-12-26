@@ -1,12 +1,19 @@
 """Natural-language operations plugged into the existing workflow agents."""
 
+from app.core.llm.exceptions import LLMError
 from app.graph.state import WorkflowContext, WorkflowState
 from app.schemas.analytics import AnalyticalPlan
 from app.schemas.semantic import SemanticProfile
 from app.services.analytics_planning import NeedsClarification, plan_analytics
-from app.services.analytics_results import charts, summarize
+from app.services.analytics_results import summarize
 from app.services.dataset_storage import dataset_artifact, get_dataset
+from app.services.visualization import build_figure, select_encoding, verify_figure
+from app.schemas.visualization import AnalyticsValidation
 from app.tools import natural_analytics as tools
+
+RETRY_LIMIT = 1
+CHECKS = ("columns", "grouping", "aggregation", "filters", "missing_data", "denominators", "numerical_results",
+          "chart_values", "explanation")
 
 
 def planning(state: WorkflowState, context: WorkflowContext):
@@ -15,6 +22,8 @@ def planning(state: WorkflowState, context: WorkflowContext):
     prior = state.get("previous_analytics")
     plan, source = plan_analytics(state["user_question"], profile, prior,
                                   state.get("relevant_message_history", []), context.ai, state["use_ai"])
+    if state.get("preferred_visualization"):
+        plan = plan.model_copy(update={"visualization": state["preferred_visualization"]})
     updates: WorkflowState = {"analytical_plan": plan.model_dump(mode="json")}
     if plan.operation == "clarify":
         updates["terminal_status"] = "needs_clarification"
@@ -51,41 +60,135 @@ def execution(state: WorkflowState, context: WorkflowContext):
 
 
 def visualization(state: WorkflowState, context: WorkflowContext):
-    trace = charts(AnalyticalPlan.model_validate(state["analytical_plan"]), state["analytics_result"])
-    return {"analytics_chart": trace}, {"chart_type": trace[0]["type"] if trace else None}, []
+    plan = AnalyticalPlan.model_validate(state["analytical_plan"])
+    try:
+        figure, note = build_figure(plan, state["analytics_result"], _preference(state))
+    except (ValueError, TypeError, KeyError):
+        figure, note = None, None
+    return {"analytics_figure": figure, "analytics_chart_note": note}, {
+        "chart_type": figure.get("kind") if isinstance(figure, dict) else None,
+    }, []
+
+
+def _preference(state: WorkflowState):
+    if not state.get("visualize"):
+        return "none"
+    return "auto" if "visualization" in state.get("repair_history", []) else None
+
+
+def _draft(plan: AnalyticalPlan, state: WorkflowState) -> dict:
+    figure = state.get("analytics_figure")
+    chart_kind = figure.get("kind") if isinstance(figure, dict) else None
+    visible_plan = plan.model_copy(update={"visualization": "box" if chart_kind == "box" else (
+        "histogram" if plan.visualization == "box" else plan.visualization
+    )})
+    draft = summarize(visible_plan, state["analytics_result"], figure.get("data", []) if isinstance(figure, dict) else [],
+                      state.get("analytics_assumptions", []))
+    if state.get("analytics_chart_note"):
+        draft["limitations"] = [*draft["limitations"], state["analytics_chart_note"]]
+    if "visualization" in state.get("repair_history", []):
+        draft["limitations"] = [*draft["limitations"], "The chart was rebuilt using automatic selection."]
+    return draft
+
+
+def compose(state: WorkflowState, context: WorkflowContext):
+    plan = AnalyticalPlan.model_validate(state["analytical_plan"])
+    draft = _draft(plan, state)
+    return {"analytics_draft": draft}, {"result_rows": len(draft["results"])}, []
+
+
+def _verified_rows(plan: AnalyticalPlan, observed: dict, draft: dict) -> bool:
+    if plan.aggregation != "percentage":
+        return draft.get("results") == observed["rows"]
+    public_rows = draft.get("results", [])
+    if len(public_rows) != len(observed["rows"]):
+        return False
+    for raw, released in zip(observed["rows"], public_rows, strict=True):
+        n = raw["observations"]
+        value = raw["value"]
+        numerator = round(value * n) if n and value is not None else 0
+        if released.get("groups") != raw["groups"] or released.get("observations") != n:
+            return False
+        if released.get("numerator") != numerator or released.get("denominator") != n or not 0 <= numerator <= n:
+            return False
+        if released.get("value") != (value * 100 if value is not None else None):
+            return False
+    return True
+
+
+def _assessment(checks, history, failed=None, findings=()):
+    return AnalyticsValidation(
+        passed=failed is None and all(status == "passed" for status in checks.values()), checks=checks,
+        retry_count=len(history), retry_limit=RETRY_LIMIT, failed_stage=failed,
+        recovered_stages=list(history) if failed is None else [], findings=list(findings),
+    ).model_dump(mode="json")
+
+
+def _failure(state, checks, stage, message):
+    history = state.get("repair_history", [])
+    can_repair = stage in {"visualization", "explanation"} and len(history) < RETRY_LIMIT
+    validation = _assessment(checks, history, stage, [message])
+    change = {"validation_result": validation, "repair_target": stage if can_repair else None}
+    if can_repair:
+        change["repair_history"] = [*history, stage]
+    else:
+        change["terminal_status"] = "failed"
+    return change, validation, [{"agent": "critic", "code": "validation_failed", "message": message, "recoverable": can_repair}]
 
 
 def critic(state: WorkflowState, context: WorkflowContext):
     prepared = _prepared(state, context)
-    observed = state["analytics_result"]
-    valid = tools.verify(prepared, observed)
-    expected = charts(prepared.plan, observed) if state["visualize"] else []
-    consistent = expected == state.get("analytics_chart", [])
-    validation = {"passed": valid and consistent, "aggregation_checked": valid, "chart_checked": consistent}
-    if not validation["passed"]:
-        return {"terminal_status": "failed", "validation_result": validation}, validation, [{
-            "agent": "critic", "code": "validation_failed",
-            "message": "The analytical result failed independent validation.", "recoverable": False,
-        }]
-    selection = None
     plan = prepared.plan
+    observed = state["analytics_result"]
+    checks = dict.fromkeys(CHECKS, "not_run")
+    checks["columns"] = "passed"
+    if not tools.verify(prepared, observed):
+        checks["numerical_results"] = "failed"
+        return _failure(state, checks, "execution", "The execution result differs from the independent Pandas check.")
+    checks.update(dict.fromkeys(CHECKS[1:7], "passed"))
+    preference = _preference(state)
+    encoding = select_encoding(plan, observed, preference)
+    if (not verify_figure(plan, observed, state.get("analytics_figure"), preference)
+            or state.get("analytics_chart_note") != (encoding.note if encoding else None)):
+        checks["chart_values"] = "failed"
+        return _failure(state, checks, "visualization", "The Plotly figure does not match the computed result.")
+    checks["chart_values"] = "passed"
+    draft = state.get("analytics_draft", {})
+    if not _verified_rows(plan, observed, draft) or draft != _draft(plan, state):
+        checks["explanation"] = "failed"
+        return _failure(state, checks, "explanation", "The answer or supporting values do not match the verified result.")
+    checks["explanation"] = "passed"
+    findings = []
+    warnings = []
+    if state.get("explain"):
+        facts = {"scope": f"{observed['matched_rows']} rows matched the analysis scope."}
+        facts.update({f"finding_{i}": line for i, line in enumerate(draft["insights"][:4], 1)})
+        try:
+            review = context.ai.explain_verified_results(state["user_question"], facts)
+            findings = list(dict.fromkeys(facts[key] for key in review.data.evidence_ids))
+        except LLMError as error:
+            warnings.append({"agent": "critic", "code": error.code, "message": str(error), "recoverable": True})
+    validation = _assessment(checks, state.get("repair_history", []), findings=findings)
+    selection = None
     if plan.operation == "group_aggregate" and len(plan.group_by) == 1:
         values = [row["groups"][0] for row in observed["rows"]
                   if row["groups"][0] is not None and row["value"] is not None and row["observations"] > 0]
         if values:
             selection = {"column": plan.group_by[0], "values": values}
-    return {"validation_result": validation, "analytics_selection": selection}, validation, []
+    return {"validation_result": validation, "analytics_selection": selection, "repair_target": None}, validation, warnings
 
 
 def final_result(state: WorkflowState) -> dict:
     status = state.get("terminal_status", "completed")
     plan = AnalyticalPlan.model_validate(state["analytical_plan"]) if state.get("analytical_plan") else None
     if status == "needs_clarification":
-        return {"answer": plan.clarification, "plan": plan.model_dump(mode="json")}
+        return {"answer": plan.clarification, "plan": plan.model_dump(mode="json"),
+                "validation": _assessment(dict.fromkeys(CHECKS, "not_run"), [], "plan")}
     if status == "failed" or not state.get("validation_result", {}).get("passed"):
         errors = state.get("errors", [])
-        return {"answer": errors[-1]["message"] if errors else "The analysis could not be verified."}
+        return {"answer": errors[-1]["message"] if errors else "The analysis could not be verified.",
+                "validation": state.get("validation_result") or _assessment(dict.fromkeys(CHECKS, "not_run"), [], "execution")}
     return {
-        **summarize(plan, state["analytics_result"], state.get("analytics_chart", []), state.get("analytics_assumptions", [])),
-        "plan": plan.model_dump(mode="json"),
+        **state["analytics_draft"], "chart": state.get("analytics_figure"),
+        "plan": plan.model_dump(mode="json"), "validation": state["validation_result"],
     }

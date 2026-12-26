@@ -74,6 +74,8 @@ Preparation routes through profiling, cleaning recommendations, human review, op
 
 The natural-language endpoint uses the same analytics graph with an expanded plan schema. Local rules cover common English operations. Groq can propose a strict structured plan for other wording. The execution agent validates column roles and denominators, then reads one bounded Parquet projection for DuckDB execution and the independent Pandas check. Profiles supply exact unfiltered missingness counts. A new workflow can reuse a verified plan or a bounded selection of groups from the same conversation and dataset version.
 
+The Visualization Agent encodes existing result fields into Plotly traces. Chart selection checks grouping shape, ordering, and cardinality. The Critic checks outgoing chart channels and the deterministic narrative against verified execution results. LangGraph can route one presentation repair to visualization or answer composition. Numerical mismatches stop release.
+
 ## Typical analysis flow
 
 ```text

@@ -397,3 +397,16 @@ Common English questions run locally. With Groq configured, other wording can pr
 A percentage requires a valid binary indicator or an explicit positive category, such as “What percentage of Region is East?” The denominator includes only rows with an observed indicator or category after filtering. A severity index alone cannot define an event rate. The engine asks for clarification when the event, time field, or requested scope is unclear.
 
 Queries are bounded to 100 returned rows or groups, 30 histogram bins, five filters, and three grouping dimensions. The executor projects relevant columns and reuses the projection for verification in the same run. Background jobs persist their inputs and execution IDs. After a restart, requeue an unfinished job with the resume endpoint. The single local worker setup does not require a separate queue service.
+
+### Plotly figures and validation
+
+Use the optional request field `visualization` to choose a chart. Values include `auto`, `bar`, `horizontal_bar`, `line`, `area`, `pie`, `donut`, `scatter`, `histogram`, `box`, `heatmap`, `correlation_heatmap`, `table`, and `none`. You can also request a chart in the question. The response's `chart` contains `kind`, `data`, `layout`, and `config`. Pass `data`, `layout`, and `config` directly to Plotly.js. `chart_data` still contains the same traces for existing clients.
+
+- Pie and donut charts require a complete, nonnegative additive result across two to eight groups. An unsuitable request falls back to a comparison chart and explains why.
+- Histograms render precomputed bin counts. Distribution comparisons use the same edges for each group. Box plots use computed quartiles and observed extrema for whiskers.
+- Scatter plots show a bounded set of actual paired observations. Correlation heatmaps support two to eight measures, give the paired count per cell, and leave undefined correlations blank.
+- Time charts use calendar order and separate series for additional groups. The trend description uses the first and last returned periods.
+
+Try `{"question":"Compare distributions of crop yield across countries","visualization":"box","use_ai":false}` against the climate fixture. To request inference, ask “Is the correlation of rainfall and crop yield significant?” or “Run a Welch t-test for rainfall by region.” The results state the test assumptions. Associations and group comparisons do not establish causation.
+
+`validation` reports whether columns, grouping, calculations, filters, missing values, denominators, chart data, and the explanation passed their checks. Incorrect calculations stop the workflow immediately. The graph can return to visualization or explanation once to repair a presentation error. A failed recheck withholds results and charts. With `review_interpretation:true` and Groq configured, the model can select highlights from verified facts after the deterministic checks pass.

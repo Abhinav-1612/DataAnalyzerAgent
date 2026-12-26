@@ -17,6 +17,7 @@ from app.schemas.analytics import AnalyticalPlan
 from app.schemas.semantic import SemanticProfile
 from app.services.analytics_planning import DIMENSIONS, NeedsClarification, public_columns
 from app.services.profiling import json_value
+from app.tools import visual_statistics as statistics
 from app.tools.analytical_execution import (
     AnalysisError, PANDAS_OPERATORS, SQL_OPERATORS, PreparedAnalysis,
     _filter_value, _kind, _normal, execute_aggregation, verify_aggregation,
@@ -48,12 +49,15 @@ def _groups(plan: AnalyticalPlan, columns: dict) -> None:
         raise NeedsClarification("Please specify a grouped aggregation for those dimensions.")
     if plan.operation == "group_aggregate" and not plan.group_by:
         raise NeedsClarification("Which column should the grouped results use?")
-    if plan.operation not in AGGREGATES and plan.group_by:
+    if plan.operation in {"distribution", "welch_test"}:
+        if len(plan.group_by) > 1 or (plan.operation == "welch_test" and not plan.group_by):
+            raise NeedsClarification("Choose one grouping dimension for a distribution comparison or Welch test.")
+    elif plan.operation not in AGGREGATES and plan.group_by:
         raise NeedsClarification("This operation summarizes the selected columns across the filtered rows. Choose an aggregation to group it.")
 
 
 def _validate(plan: AnalyticalPlan, columns: dict) -> None:
-    for name in [plan.metric, plan.comparison_metric, plan.time_column, *plan.group_by,
+    for name in [plan.metric, plan.comparison_metric, plan.time_column, *plan.group_by, *plan.correlation_columns,
                  *(predicate.column for predicate in plan.filters)]:
         if name and name not in columns:
             raise NeedsClarification("A requested column is unknown or is flagged as sensitive. Which available column should I use?")
@@ -62,6 +66,15 @@ def _validate(plan: AnalyticalPlan, columns: dict) -> None:
         raise NeedsClarification("That operation does not take a separate aggregation.")
     if plan.operation != "correlation" and plan.comparison_metric:
         raise NeedsClarification("Choose one measure for this operation.")
+    if plan.operation == "correlation_matrix":
+        if plan.metric or not 2 <= len(plan.correlation_columns) <= 8 or any(
+            not name or columns[name].role != "numerical_measure" for name in plan.correlation_columns
+        ):
+            raise NeedsClarification("Choose two to eight distinct numerical measures for a correlation matrix.")
+    elif plan.correlation_columns:
+        raise NeedsClarification("Multiple correlation columns are only used in a correlation matrix.")
+    if plan.significance and plan.operation not in {"correlation", "welch_test"}:
+        raise NeedsClarification("A significance test requires one Pearson correlation or a two-group Welch test.")
     if plan.positive_value and plan.aggregation != "percentage":
         raise NeedsClarification("A positive category is only used when calculating a percentage.")
     if plan.operation not in {"time_series", "period_comparison"} and (plan.time_column or plan.time_grain != "none" or plan.split_at):
@@ -75,7 +88,7 @@ def _validate(plan: AnalyticalPlan, columns: dict) -> None:
             raise NeedsClarification("Choose a recognized date or year column for the time comparison.")
         if plan.time_column in plan.group_by or len(plan.group_by) > 2:
             raise NeedsClarification("Choose up to two additional grouping dimensions besides time.")
-    if plan.operation in {"correlation", "outliers", "distribution"}:
+    if plan.operation in {"correlation", "outliers", "distribution", "welch_test"}:
         names = [plan.metric, plan.comparison_metric] if plan.operation == "correlation" else [plan.metric]
         if len(names) != len(set(names)) or any(not name or columns[name].role != "numerical_measure" for name in names):
             raise NeedsClarification("This operation requires distinct numerical measures for its inputs.")
@@ -180,7 +193,8 @@ def prepare(path: Path, profile: SemanticProfile, plan: AnalyticalPlan, selectio
         )
     quality_names = ([plan.metric] if plan.metric else list(columns)) if plan.operation == "missingness" else []
     names = list(dict.fromkeys([
-        *plan.group_by, *(name for name in [plan.metric, plan.comparison_metric, plan.time_column] if name),
+        *plan.group_by, *plan.correlation_columns,
+        *(name for name in [plan.metric, plan.comparison_metric, plan.time_column] if name),
         *(predicate.column for predicate in plan.filters), *quality_names, *([cohort["column"]] if cohort else []),
     ]))
     raw, size = _load(path, names)
@@ -317,14 +331,6 @@ def _rank_missing(counts: dict, count: int, plan: AnalyticalPlan) -> list[dict]:
     return rows[:plan.limit]
 
 
-def _bins(lo: float, hi: float, number: int) -> list[float]:
-    if lo == hi:
-        return [lo, hi]
-    # Weighted endpoints avoid an overflow computing hi - lo.
-    values = [float(lo * (1 - fraction) + hi * fraction) for fraction in np.linspace(0, 1, number + 1)]
-    return sorted(set(values))
-
-
 def _basic_result(rows: list[dict], matched: int, **extras) -> dict:
     return {"rows": rows, "matched_rows": matched, **extras}
 
@@ -352,32 +358,32 @@ def _run_statistics(prepared: PreparedAnalytics) -> dict:
             expressions = ", ".join(f"count(*) FILTER (WHERE {prepared.quality[name]})" for name in names)
             counts = db.execute(f"SELECT {expressions} FROM dataset WHERE {where}", args).fetchone()
             return _basic_result(_rank_missing(dict(zip(names, counts, strict=True)), matched, plan), matched)
+        if plan.operation == "correlation_matrix":
+            rows = statistics.sql_matrix(db, plan.correlation_columns, prepared.aliases, where, args)
+            return _basic_result(rows, matched, matrix_columns=plan.correlation_columns)
         metric = prepared.aliases[plan.metric]
         base = f"dataset WHERE ({where}) AND {metric} IS NOT NULL"
+        category = prepared.aliases[plan.group_by[0]] if plan.group_by else None
+        if plan.operation == "welch_test":
+            rows, test = statistics.sql_welch(db, category, metric, where, args)
+            return _basic_result(rows, matched, test=test)
         if plan.operation == "correlation":
             other = prepared.aliases[plan.comparison_metric]
             joint = f"{base} AND {other} IS NOT NULL"
             size, coefficient = db.execute(f"SELECT count(*), corr({metric}, {other}) FROM {joint}", args).fetchone()
-            value = coefficient if size >= 2 and coefficient is not None and isfinite(coefficient) else None
-            if value is not None:
-                value = max(-1.0, min(1.0, value))
-            points = db.execute(f"SELECT {metric}, {other} FROM {joint} ORDER BY _row LIMIT ?", [*args, plan.limit]).fetchall() if plan.visualization == "scatter" else []
-            return _basic_result([{"metric": plan.metric, "comparison_metric": plan.comparison_metric,
-                                  "correlation": value, "paired_rows": size}], matched,
+            value = statistics.bounded_correlation(coefficient, size)
+            points = db.execute(
+                f"SELECT {metric}, {other} FROM {joint} ORDER BY _row LIMIT ?", [*args, plan.limit],
+            ).fetchall() if plan.visualization in {"scatter", "auto"} else []
+            row = {"metric": plan.metric, "comparison_metric": plan.comparison_metric,
+                   "correlation": value, "paired_rows": size}
+            if plan.significance:
+                row["p_value"] = statistics.correlation_p_value(value, size)
+            return _basic_result([row], matched,
                                  points=[[json_value(a), json_value(b)] for a, b in points])
-        size, lo, hi = db.execute(f"SELECT count(*), min({metric}), max({metric}) FROM {base}", args).fetchone()
         if plan.operation == "distribution":
-            if not size:
-                return _basic_result([], matched, observations=0)
-            edges = _bins(float(lo), float(hi), plan.bins)
-            conditions = " ".join(f"WHEN {metric} < ? THEN {bucket}" for bucket in range(len(edges) - 2))
-            bucket = f"CASE {conditions} ELSE {len(edges) - 2} END" if conditions else "0"
-            counts = dict(db.execute(
-                f"SELECT {bucket} AS bucket, count(*) FROM {base} GROUP BY bucket", [*edges[1:-1], *args],
-            ).fetchall())
-            rows = [{"lower": lower, "upper": upper, "count": counts.get(i, 0)}
-                    for i, (lower, upper) in enumerate(zip(edges, edges[1:]))]
-            return _basic_result(rows, matched, observations=size)
+            return {**statistics.sql_distribution(db, base, metric, category, args, plan.bins), "matched_rows": matched}
+        size = db.execute(f"SELECT count(*) FROM {base}", args).fetchone()[0]
         if size < 3:
             return _basic_result([], matched, observations=size, outlier_count=0, lower_bound=None, upper_bound=None)
         if plan.outlier_method == "iqr":
@@ -407,23 +413,29 @@ def _independent(prepared: PreparedAnalytics) -> dict:
     if plan.operation == "missingness":
         counts = {name: int(frame[alias].sum()) for name, alias in prepared.quality.items()}
         return _basic_result(_rank_missing(counts, len(frame), plan), len(frame))
+    if plan.operation == "correlation_matrix":
+        rows = statistics.pandas_matrix(frame, plan.correlation_columns, prepared.aliases)
+        return _basic_result(rows, len(frame), matrix_columns=plan.correlation_columns)
     metric = prepared.aliases[plan.metric]
     series = frame[metric].dropna()
+    category = prepared.aliases[plan.group_by[0]] if plan.group_by else None
+    if plan.operation == "welch_test":
+        records, result = statistics.pandas_welch(frame, category, metric)
+        return _basic_result(records, len(frame), test=result)
     if plan.operation == "correlation":
         other = prepared.aliases[plan.comparison_metric]
         pairs = frame[[metric, other]].dropna()
-        coefficient = pairs[metric].corr(pairs[other]) if len(pairs) >= 2 and pairs.nunique().min() > 1 else None
-        points = [[json_value(a), json_value(b)] for a, b in pairs.head(plan.limit).itertuples(index=False, name=None)] if plan.visualization == "scatter" else []
-        return _basic_result([{"metric": plan.metric, "comparison_metric": plan.comparison_metric,
-                              "correlation": json_value(coefficient), "paired_rows": len(pairs)}], len(frame), points=points)
+        coefficient, p_value = statistics.verify_pearson(pairs[metric], pairs[other], plan.significance)
+        points = [[json_value(a), json_value(b)] for a, b in pairs.head(plan.limit).itertuples(index=False, name=None)
+                  ] if plan.visualization in {"scatter", "auto"} else []
+        row = {"metric": plan.metric, "comparison_metric": plan.comparison_metric,
+               "correlation": coefficient, "paired_rows": len(pairs)}
+        if plan.significance:
+            row["p_value"] = p_value
+        return _basic_result([row], len(frame), points=points)
     size = len(series)
     if plan.operation == "distribution":
-        if not size:
-            return _basic_result([], len(frame), observations=0)
-        edges = _bins(float(series.min()), float(series.max()), plan.bins)
-        counts = np.histogram(series.to_numpy(dtype=float), bins=edges)[0]
-        rows = [{"lower": a, "upper": b, "count": int(count)} for a, b, count in zip(edges, edges[1:], counts)]
-        return _basic_result(rows, len(frame), observations=size)
+        return {**statistics.pandas_distribution(frame, metric, category, plan.bins), "matched_rows": len(frame)}
     if size < 3:
         return _basic_result([], len(frame), observations=size, outlier_count=0, lower_bound=None, upper_bound=None)
     if plan.outlier_method == "iqr":

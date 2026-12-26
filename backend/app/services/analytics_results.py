@@ -1,6 +1,6 @@
 """Convert verified results into direct answers and Plotly data."""
 
-from html import escape
+from math import isfinite
 
 from app.schemas.analytics import AnalyticalPlan
 
@@ -13,45 +13,6 @@ def _format(value) -> str:
 
 def _label(groups: list) -> str:
     return " | ".join("(missing)" if value is None else str(value) for value in groups)
-
-
-def charts(plan: AnalyticalPlan, result: dict) -> list[dict]:
-    rows = result["rows"]
-    if plan.visualization in {"none", "table"} or not rows:
-        return []
-    if plan.operation == "correlation":
-        points = result.get("points", [])
-        if plan.visualization == "scatter" and points:
-            return [{"type": "scatter", "mode": "markers", "name": escape(f"{plan.metric} vs {plan.comparison_metric}"),
-                     "x": [point[0] for point in points], "y": [point[1] for point in points]}]
-        row = rows[0]
-        return [{"type": "bar", "x": [escape(f"{plan.metric} vs {plan.comparison_metric}")],
-                 "y": [row["correlation"]]}] if row["correlation"] is not None else []
-    if plan.operation == "missingness":
-        return [{"type": "bar", "x": [escape(row["column"]) for row in rows],
-                 "y": [row["missing_percentage"] for row in rows], "name": "Missing (%)"}]
-    if plan.operation == "distribution":
-        return [{"type": "bar", "x": [f"{_format(row['lower'])} – {_format(row['upper'])}" for row in rows],
-                 "y": [row["count"] for row in rows], "name": "Bin count"}]
-    if plan.operation == "outliers":
-        return [{"type": "scatter", "mode": "markers", "x": [row["row_index"] for row in rows],
-                 "y": [row["value"] for row in rows], "name": "Potential outliers"}]
-    numeric = [row for row in rows if isinstance(row["value"], (float, int))]
-    if not numeric:
-        return []
-    scale = 100 if plan.aggregation == "percentage" else 1
-    if not result["group_by"]:
-        return [{"type": "indicator", "mode": "number", "value": numeric[0]["value"] * scale,
-                 "number": {"suffix": "%" if scale == 100 else ""}}]
-    time_line = plan.operation == "time_series" and len(result["group_by"]) == 1 and plan.visualization in {"auto", "line"}
-    if time_line:
-        numeric = sorted(numeric, key=lambda row: row["groups"][0])
-    labels = [row["groups"][0] if time_line else escape(_label(row["groups"])) for row in numeric]
-    values = [row["value"] * scale for row in numeric]
-    if time_line or plan.visualization in {"line", "scatter"}:
-        return [{"type": "scatter", "mode": "lines+markers" if time_line or plan.visualization == "line" else "markers",
-                 "x": labels, "y": values}]
-    return [{"type": "bar", "x": labels, "y": values}]
 
 
 def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assumptions: list[str]) -> dict:
@@ -79,14 +40,50 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
         limitations.append("Correlation does not establish causation.")
         if result.get("points") and len(result["points"]) < row["paired_rows"]:
             limitations.append("The scatter chart shows only the returned subset of paired rows.")
+        if plan.significance:
+            if row["p_value"] is None:
+                limitations.append("A significance test requires at least three paired observations and variation in both measures.")
+            else:
+                insights.append(f"Two-sided Pearson p-value: {_format(row['p_value'])}.")
+                assumptions = [*assumptions, "The Pearson test assumes independent pairs and a suitable distribution under the null."]
+    elif plan.operation == "correlation_matrix":
+        pairs = [row for row in rows if row["metric"] != row["comparison_metric"] and row["correlation"] is not None]
+        strongest = max(pairs, key=lambda row: abs(row["correlation"])) if pairs else None
+        answer = (
+            f"The strongest observed pair was {strongest['metric']} and {strongest['comparison_metric']} "
+            f"(r = {_format(strongest['correlation'])}, {strongest['paired_rows']} paired observations)."
+            if strongest else "The selected measures did not support a defined pairwise correlation."
+        )
+        definition = "Pairwise Pearson correlations using finite values for the two measures in each cell."
+        limitations.extend(["Pair counts can differ across cells.", "Correlation does not establish causation."])
+    elif plan.operation == "welch_test":
+        test = result["test"]
+        left, right = rows
+        answer = (f"Mean {plan.metric} was {_format(left['mean'])} in {_label([left['group']])} and "
+                  f"{_format(right['mean'])} in {_label([right['group']])}.")
+        if test["p_value"] is not None:
+            answer += f" The two-sided Welch p-value was {_format(test['p_value'])}."
+            insights.append("The difference meets the 0.05 significance threshold." if test["p_value"] < test["alpha"]
+                            else "The difference does not meet the 0.05 significance threshold.")
+        else:
+            limitations.append("The test statistic is undefined because the difference has no estimated variance.")
+        definition = (f"Two-sided Welch test of mean {plan.metric} between two independent groups, using finite values "
+                      "with known groups. The groups may have unequal variances.")
+        assumptions = [*assumptions, "Observations should be independent, with approximately normal group means."]
+        limitations.append("This comparison cannot establish causation.")
     elif plan.operation == "distribution":
-        peak = max(rows, key=lambda row: row["count"]) if rows else None
+        peak = max(rows, key=lambda row: row["count"]) if rows and not plan.group_by else None
         answer = (
             f"The distribution of {plan.metric} uses {result['observations']} values. "
             f"The busiest bin spans {_format(peak['lower'])} to {_format(peak['upper'])} and contains {peak['count']} values."
             if peak else f"No finite {plan.metric} values remain after filtering."
         )
         definition = "Equal-width bins over the observed range. Bins include the lower edge, and the final bin also includes the upper edge."
+        if plan.group_by and rows:
+            answer = f"Compared the distribution of {plan.metric} across {len(rows)} groups using {result['observations']} finite values."
+            assumptions = [*assumptions, "All groups use the same histogram bin edges."]
+        if plan.visualization == "box":
+            definition = "Boxes show the 25th, 50th and 75th percentiles. Whiskers span the observed minimum and maximum."
     elif plan.operation == "outliers":
         answer = f"Found {result['outlier_count']} potential outliers in {plan.metric} among {result['observations']} finite values."
         definition = (
@@ -132,7 +129,17 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
         if result["group_by"]:
             assumptions = [*assumptions, f"Results are grouped by {', '.join(result['group_by'])}."]
             limitations.append(f"At most {plan.limit} groups are returned.")
+        if plan.operation == "time_series" and len(result["group_by"]) == 1:
+            periods = sorted((row for row in usable if isinstance(row["value"], (int, float))), key=lambda row: row["groups"][0])
+            if len(periods) >= 2:
+                start, end = periods[0], periods[-1]
+                change = end["value"] - start["value"]
+                if isfinite(change):
+                    unit = " percentage points" if plan.aggregation == "percentage" else ""
+                    insights.append(f"Net change from {start['groups'][0]} to {end['groups'][0]}: {_format(change)}{unit}.")
+                    limitations.append("The trend describes the earliest and latest returned periods.")
     if not insights:
         insights.append(f"{result['matched_rows']} rows matched the analysis scope.")
-    return {"answer": answer, "metric_definition": definition, "results": rows, "chart_data": chart_data,
+    return {"answer": answer, "metric_definition": definition, "results": rows,
+            "statistics": result.get("test"), "chart_data": chart_data,
             "insights": insights, "assumptions": assumptions, "limitations": limitations}
