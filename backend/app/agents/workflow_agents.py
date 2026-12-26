@@ -10,6 +10,7 @@ from langgraph.types import interrupt
 from sqlalchemy.exc import OperationalError
 
 from app.core.llm.exceptions import LLMError
+from app.agents import natural_analytics
 from app.core.llm.schemas import ConversationTurn
 from app.graph.state import WorkflowContext, WorkflowState
 from app.models import WorkflowRun
@@ -227,7 +228,7 @@ def semantic(state: WorkflowState, context: WorkflowContext):
     warnings = []
     outputs = {"columns": profile.column_count, "dimensions": len(profile.grouping_dimensions)}
     # Analytics uses the deterministic semantic profile in the planner; a separate LLM description is unnecessary.
-    if state["task"] != "analyze" and state["use_ai"]:
+    if state["task"] not in {"analyze", "analytics"} and state["use_ai"]:
         context.db.rollback()
         try:
             advisory = context.ai.describe_columns(profile)
@@ -241,6 +242,8 @@ def semantic(state: WorkflowState, context: WorkflowContext):
 
 
 def planning(state: WorkflowState, context: WorkflowContext):
+    if state["task"] == "analytics":
+        return natural_analytics.planning(state, context)
     if "analysis_plan" in state:
         plan = QueryPlan.model_validate(state["analysis_plan"])
         output = {"source": "explicit_plan"}
@@ -268,6 +271,8 @@ def _prepared(state: WorkflowState, context: WorkflowContext):
 
 
 def execution(state: WorkflowState, context: WorkflowContext):
+    if state["task"] == "analytics":
+        return natural_analytics.execution(state, context)
     result = execute_aggregation(_prepared(state, context))
     return {"execution_result": result}, {"matched_rows": result["matched_rows"], "result_rows": len(result["rows"])}, []
 
@@ -297,6 +302,8 @@ def chart_spec(result: dict, temporal_columns: list[str]) -> dict | None:
 
 
 def visualization(state: WorkflowState, context: WorkflowContext):
+    if state["task"] == "analytics":
+        return natural_analytics.visualization(state, context)
     spec = chart_spec(state["execution_result"], state["semantic_metadata"]["time_series_columns"])
     return {"chart_specification": spec}, {"chart_type": spec["data"][0]["type"] if spec else None}, []
 
@@ -336,6 +343,8 @@ def _verify_chart(state: WorkflowState, result: dict) -> bool:
 
 
 def critic(state: WorkflowState, context: WorkflowContext):
+    if state["task"] == "analytics":
+        return natural_analytics.critic(state, context)
     result = state["execution_result"]
     numbers_match = verify_aggregation(_prepared(state, context), result)
     chart_matches = _verify_chart(state, result)
@@ -363,6 +372,11 @@ def critic(state: WorkflowState, context: WorkflowContext):
 
 def finalize(state: WorkflowState, context: WorkflowContext):
     status = state.get("terminal_status", "completed")
+    if state["task"] == "analytics":
+        if status == "completed" and not state.get("validation_result", {}).get("passed"):
+            status = "failed"
+        result = natural_analytics.final_result({**state, "terminal_status": status})
+        return {"terminal_status": status, "final_result": result}, {"status": status}, []
     if status == "failed":
         summary = "The workflow stopped. Review the recorded agent errors."
     elif status == "needs_clarification":

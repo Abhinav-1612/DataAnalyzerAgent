@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.graph.state import WorkflowContext, WorkflowState
 from app.graph.workflow import compile_workflow
-from app.models import Conversation, Dataset, WorkflowRun
+from app.models import AnalyticsJob, Conversation, Dataset, WorkflowRun
 from app.schemas.workflow import AgentEvent, WorkflowRequest, WorkflowResume, WorkflowSnapshot
 from app.services.ai_tasks import AITasks
 
@@ -64,23 +64,28 @@ def _config(workflow_id: str) -> dict:
     return {"configurable": {"thread_id": workflow_id}, "recursion_limit": 24}
 
 
-def _history(graph, db: Session, run: WorkflowRun, version: int) -> list[dict[str, str]]:
+def _history(graph, db: Session, run: WorkflowRun, version: int) -> tuple[list[dict[str, str]], dict]:
     if run.conversation_id is None:
-        return []
+        return [], {}
     previous = db.scalars(
         select(WorkflowRun).where(
             WorkflowRun.conversation_id == run.conversation_id, WorkflowRun.id != run.id,
         ).order_by(WorkflowRun.created_at.desc()).limit(6)
     )
     turns = []
+    recent_analytics = {}
     for entry in previous:
         state = graph.get_state(_config(entry.id)).values
         if not state or state.get("dataset_version") != version or not state.get("user_question"):
             continue
         if state.get("terminal_status") not in {"completed", "needs_clarification"}:
             continue
-        plan = state.get("analysis_plan", {})
-        if plan.get("intent") == "clarify":
+        advanced = state.get("analytical_plan")
+        plan = advanced or state.get("analysis_plan", {})
+        if advanced and not recent_analytics and state.get("terminal_status") == "completed":
+            recent_analytics = {"plan": advanced, "selection": state.get("analytics_selection"),
+                                "question": state["user_question"]}
+        if plan.get("intent") == "clarify" or plan.get("operation") == "clarify":
             assistant = plan.get("clarification", "")
         else:
             columns = ", ".join(plan.get("group_by", []))
@@ -90,7 +95,7 @@ def _history(graph, db: Session, run: WorkflowRun, version: int) -> list[dict[st
                           {"role": "assistant", "content": assistant[:1000]}])
         if len(turns) == 2:
             break
-    return [message for pair in reversed(turns) for message in pair]
+    return [message for pair in reversed(turns) for message in pair], recent_analytics
 
 
 def _snapshot(graph, run: WorkflowRun, dataset: Dataset) -> WorkflowSnapshot:
@@ -126,40 +131,76 @@ def _lookup(db: Session, dataset: Dataset, workflow_id: str) -> WorkflowRun:
     return run
 
 
+def reserve_workflow(dataset: Dataset, db: Session, request: WorkflowRequest, *, background: bool = False) -> WorkflowRun:
+    conversation_id = request.conversation_id
+    if request.task in {"analyze", "analytics"}:
+        if conversation_id is None:
+            conversation = Conversation(dataset_id=dataset.id)
+            db.add(conversation)
+            db.flush()
+            conversation_id = conversation.id
+        else:
+            conversation = db.get(Conversation, conversation_id)
+            if conversation is None or conversation.dataset_id != dataset.id:
+                raise WorkflowNotFound("Conversation was not found for this dataset.")
+    run = WorkflowRun(id=str(uuid4()), dataset_pk=dataset.id, conversation_id=conversation_id, task=request.task)
+    db.add(run)
+    if background:
+        db.flush()
+        db.add(AnalyticsJob(workflow_id=run.id, dataset_version=dataset.current_version,
+                            request=request.model_dump(mode="json")))
+    db.commit()
+    return run
+
+
+def _invoke_initial(graph, dataset: Dataset, db: Session, root: Path, ai: AITasks,
+                    request: WorkflowRequest, run: WorkflowRun) -> WorkflowSnapshot:
+    history, previous = _history(graph, db, run, dataset.current_version)
+    state: WorkflowState = {
+        "workflow_id": run.id, "task": request.task, "dataset_id": dataset.dataset_id,
+        "dataset_version": dataset.current_version, "original_dataset_path": dataset.original_file_reference,
+        "cleaned_dataset_path": dataset.storage_path, "conversation_id": run.conversation_id,
+        "user_question": (request.question or "").strip(), "use_ai": request.use_ai,
+        "ai_cleaning": request.ai_cleaning, "visualize": request.visualize, "explain": request.explain,
+        "agent_execution_status": [], "errors": [],
+        "relevant_message_history": history, "previous_analytics": previous,
+    }
+    if request.cleaning_plan is not None:
+        state["cleaning_plan"] = request.cleaning_plan.model_dump(mode="json", exclude_none=True)
+    if request.analysis_plan is not None:
+        state["analysis_plan"] = request.analysis_plan.model_dump(mode="json")
+    config = _config(run.id)
+    with tracing_context(enabled=False):
+        graph.invoke(state, config, context=WorkflowContext(db, root, ai), durability="sync")
+    return _snapshot(graph, run, dataset)
+
+
 def start_workflow(dataset: Dataset, db: Session, root: Path, ai: AITasks, request: WorkflowRequest) -> WorkflowSnapshot:
     with open_workflow_graph(root, dataset.dataset_id, write=True) as graph:
         db.refresh(dataset)
-        conversation_id = request.conversation_id
-        if request.task == "analyze":
-            if conversation_id is None:
-                conversation = Conversation(dataset_id=dataset.id)
-                db.add(conversation)
-                db.flush()
-                conversation_id = conversation.id
-            else:
-                conversation = db.get(Conversation, conversation_id)
-                if conversation is None or conversation.dataset_id != dataset.id:
-                    raise WorkflowNotFound("Conversation was not found for this dataset.")
-        run = WorkflowRun(id=str(uuid4()), dataset_pk=dataset.id, conversation_id=conversation_id, task=request.task)
-        db.add(run)
-        db.commit()
-        state: WorkflowState = {
-            "workflow_id": run.id, "task": request.task, "dataset_id": dataset.dataset_id,
-            "dataset_version": dataset.current_version, "original_dataset_path": dataset.original_file_reference,
-            "cleaned_dataset_path": dataset.storage_path, "conversation_id": conversation_id,
-            "user_question": (request.question or "").strip(), "use_ai": request.use_ai,
-            "ai_cleaning": request.ai_cleaning, "visualize": request.visualize, "explain": request.explain,
-            "agent_execution_status": [], "errors": [],
-            "relevant_message_history": _history(graph, db, run, dataset.current_version),
-        }
-        if request.cleaning_plan is not None:
-            state["cleaning_plan"] = request.cleaning_plan.model_dump(mode="json", exclude_none=True)
-        if request.analysis_plan is not None:
-            state["analysis_plan"] = request.analysis_plan.model_dump(mode="json")
-        config = _config(run.id)
-        with tracing_context(enabled=False):
-            graph.invoke(state, config, context=WorkflowContext(db, root, ai), durability="sync")
-        return _snapshot(graph, run, dataset)
+        run = reserve_workflow(dataset, db, request)
+        return _invoke_initial(graph, dataset, db, root, ai, request, run)
+
+
+def run_analytics_job(dataset: Dataset, db: Session, root: Path, ai: AITasks, workflow_id: str) -> None:
+    with open_workflow_graph(root, dataset.dataset_id, write=True) as graph:
+        run = _lookup(db, dataset, workflow_id)
+        job = db.get(AnalyticsJob, workflow_id)
+        if job is None or job.failure:
+            return
+        checkpoint = graph.get_state(_config(run.id))
+        if checkpoint.values.get("final_result"):
+            return
+        db.refresh(dataset)
+        if dataset.current_version != job.dataset_version:
+            job.failure = "The dataset changed before this job finished. Start a new analysis on its current version."
+            db.commit()
+            return
+        if checkpoint.next:
+            with tracing_context(enabled=False):
+                graph.invoke(None, _config(run.id), context=WorkflowContext(db, root, ai), durability="sync")
+        elif not checkpoint.values:
+            _invoke_initial(graph, dataset, db, root, ai, WorkflowRequest.model_validate(job.request), run)
 
 
 def get_workflow(dataset: Dataset, db: Session, root: Path, workflow_id: str) -> WorkflowSnapshot:

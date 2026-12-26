@@ -1,6 +1,6 @@
 """Serializable graph state and dependencies kept outside the checkpoints."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypedDict
 
@@ -26,6 +26,12 @@ class WorkflowState(TypedDict, total=False):
     semantic_metadata: dict
     user_question: str
     analysis_plan: dict
+    analytical_plan: dict
+    previous_analytics: dict
+    analytics_result: dict
+    analytics_chart: list[dict]
+    analytics_assumptions: list[str]
+    analytics_selection: dict | None
     execution_result: dict
     chart_specification: dict | None
     validation_result: dict
@@ -46,3 +52,4 @@ class WorkflowContext:
     db: Session
     storage_root: Path
     ai: AITasks
+    analysis_cache: dict = field(default_factory=dict)

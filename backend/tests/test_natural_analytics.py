@@ -1,0 +1,188 @@
+import json
+
+import httpx
+import pytest
+
+from app.api.ai import get_ai_tasks
+from app.config import Settings
+from app.core.llm.groq_provider import GroqProvider
+from app.main import app
+from app.schemas.analytics import AnalyticalPlan
+from app.services.ai_tasks import AITasks
+from tests.test_datasets_api import FIXTURES, client
+from tests.test_groq_provider import completion
+
+
+def upload(client, contents=None):
+    if contents is None:
+        contents = (FIXTURES / "analytics_climate.csv").read_bytes()
+    response = client.post("/api/datasets/upload", files={"file": ("evaluation.csv", contents)})
+    assert response.status_code == 201, response.text
+    return f"/api/datasets/{response.json()['dataset_id']}/analytics"
+
+
+def ask(client, url, question, **kwargs):
+    response = client.post(url, json={"question": question, **({"use_ai": False} | kwargs)})
+    assert response.status_code in {200, 202}, response.text
+    return response.json()
+
+
+CASES = [
+    ("Which country has the highest drought rate?", "group_aggregate", "Drought_Status", [75], ["Aster"], [4]),
+    ("Show the top 10 countries by average rainfall", "group_aggregate", "Rainfall_mm", [80, 35, 25], ["Cedar", "Boreal", "Aster"], []),
+    ("Show the bottom 2 countries by median rainfall", "group_aggregate", "Rainfall_mm", [25, 35], ["Aster", "Boreal"], []),
+    ("Compare average rainfall by country in ascending order", "group_aggregate", "Rainfall_mm", [25, 35, 80], ["Aster", "Boreal", "Cedar"], []),
+    ("Compare average rainfall by country in reverse alphabetical order", "group_aggregate", "Rainfall_mm", [80, 35, 25], ["Cedar", "Boreal", "Aster"], []),
+    ("What is the yearly drought rate trend?", "time_series", "Drought_Status", [200/3, 100/3, 100, 100/3], [2018, 2019, 2020, 2021], [3, 3, 2, 3]),
+    ("What is the average rainfall?", "aggregate", "Rainfall_mm", [560/12], [], [12]),
+    ("What is the median rainfall?", "aggregate", "Rainfall_mm", [35], [], [12]),
+    ("What is the sum of rainfall?", "aggregate", "Rainfall_mm", [560], [], [12]),
+    ("What is the minimum rainfall?", "aggregate", "Rainfall_mm", [10], [], []),
+    ("What is the maximum rainfall?", "aggregate", "Rainfall_mm", [200], [], []),
+    ("What is the highest rainfall?", "aggregate", "Rainfall_mm", [200], [], []),
+    ("Count records by country", "group_aggregate", "", [4, 4, 4], ["Aster", "Boreal", "Cedar"], []),
+    ("How many distinct countries?", "aggregate", "Country", [3], [], []),
+    ("How many records where rainfall >= 40?", "aggregate", "", [6], [], []),
+    ("What is average rainfall where country equals Aster?", "aggregate", "Rainfall_mm", [25], [], []),
+    ("What is average rainfall where country equals aster?", "aggregate", "Rainfall_mm", [25], [], []),
+    ("What is average rainfall where country is not Cedar?", "aggregate", "Rainfall_mm", [30], [], []),
+    ("What is average rainfall where rainfall > 20 and rainfall <= 40?", "aggregate", "Rainfall_mm", [35], [], [6]),
+    ("What is average rainfall in 2019?", "aggregate", "Rainfall_mm", [30], [], []),
+    ("What is average rainfall before 2020?", "aggregate", "Rainfall_mm", [25], [], []),
+    ("What is average rainfall after 2020?", "aggregate", "Rainfall_mm", [290/3], [], []),
+    ("What is average rainfall since 2020?", "aggregate", "Rainfall_mm", [410/6], [], []),
+    ("What is average rainfall between 2018 and 2019?", "aggregate", "Rainfall_mm", [25], [], []),
+    ("Compare temperature across countries", "group_aggregate", "Temperature_C", [23, 13, 33], ["Aster", "Boreal", "Cedar"], []),
+    ("Which region has the highest average crop yield?", "group_aggregate", "Crop_Yield", [5.25], ["East"], [8]),
+    ("Compare drought rates before and after 2020", "period_comparison", "Drought_Status", [100/3, 50], ["After 2020", "Before 2020"], [3, 6]),
+    ("What is the overall drought rate?", "aggregate", "Drought_Status", [600/11], [], [11]),
+    ("Is rainfall correlated with crop yield?", "correlation", "Rainfall_mm", [1], [], [12]),
+    ("Show a scatter correlation of crop yield and rainfall", "correlation", "Crop_Yield", [1], [], [12]),
+    ("Show the distribution of crop yield in 4 bins", "distribution", "Crop_Yield", [11, 0, 0, 1], [], []),
+    ("Identify unusual values in the rainfall column", "outliers", "Rainfall_mm", [200], [], []),
+    ("Find outliers in rainfall using z-score threshold 2", "outliers", "Rainfall_mm", [200], [], []),
+    ("Which columns have the highest missing-value percentage?", "missingness", "", [200/12], ["Sensor_Reading"], []),
+    ("What percentage of Drought_Status is missing?", "missingness", "Drought_Status", [100/12], ["Drought_Status"], []),
+    ("Show the top 2 columns by missing percentage", "missingness", "", [200/12, 100/12], ["Sensor_Reading", "Drought_Status"], []),
+]
+
+
+@pytest.mark.parametrize(("question", "operation", "metric", "values", "labels", "observations"), CASES)
+def test_evaluation_questions(client, question, operation, metric, values, labels, observations):
+    result = ask(client, upload(client), question)
+    assert result["status"] == "completed", result
+    assert result["plan"]["operation"] == operation
+    assert result["plan"]["metric"] == metric
+    rows = result["results"]
+    field = {"missingness": "missing_percentage", "distribution": "count", "correlation": "correlation"}.get(operation, "value")
+    assert [row[field] for row in rows] == pytest.approx(values)
+    if labels:
+        assert [row["column"] if operation == "missingness" else row["groups"][0] for row in rows] == labels
+    if observations:
+        field = "paired_rows" if operation == "correlation" else "observations"
+        assert [row[field] for row in rows] == observations
+    assert result["answer"] and result["metric_definition"] and result["execution_id"]
+
+
+def test_followups_rank_previous_metric_and_limit_to_previously_returned_groups(client):
+    url = upload(client)
+    first = ask(client, url, "Which country has the highest drought rate?")
+    assert first["status"] == "completed", first
+    conversation = first["conversation_id"]
+    top = ask(client, url, "Show the top 2", conversation_id=conversation)
+    assert top["status"] == "completed", top
+    assert [row["groups"][0] for row in top["results"]] == ["Aster", "Cedar"]
+    comparison = ask(client, url, "Now compare their rainfall", conversation_id=conversation)
+    assert comparison["status"] == "completed", comparison
+    assert [(row["groups"][0], row["value"]) for row in comparison["results"]] == [("Aster", 25), ("Cedar", 80)]
+    assert comparison["plan"]["use_previous_selection"]
+
+
+def test_metric_ambiguity_and_unsupported_questions(client):
+    url = upload(client, b"Country,Year,Drought_Index\nA,2019,2.1\nA,2020,3.0\nB,2019,1.2\nB,2020,4.0\n")
+    for question in ("Which country has the highest drought rate?", "Forecast drought in 2030", "Compare their drought index"):
+        response = ask(client, url, question)
+        assert response["status"] == "needs_clarification", response
+        assert response["answer"] and response["results"] == []
+    assert "continuous severity" in ask(client, url, "What is the drought rate?")["answer"]
+    assert ask(client, url, "What is the average drought index?")["results"][0]["value"] == pytest.approx(2.575)
+    broader = upload(client)
+    assert ask(client, broader, "What is the yearly drought trend?")["status"] == "needs_clarification"
+    assert ask(client, broader, "What is average rainfall for the West region?")["status"] == "needs_clarification"
+    assert ask(client, broader, "Show the top 10")["status"] == "needs_clarification"
+    assert ask(client, broader, "Show the top 10 rainfall values")["status"] == "needs_clarification"
+
+
+def test_query_projection_is_reused_and_category_percentage_has_an_explicit_denominator(client, monkeypatch):
+    from app.tools import natural_analytics
+
+    loader = natural_analytics._load
+    projections = []
+
+    def tracked(path, names):
+        projections.append(names)
+        return loader(path, names)
+
+    monkeypatch.setattr(natural_analytics, "_load", tracked)
+    url = upload(client)
+    response = ask(client, url, "What percentage of Region is East?")
+    assert response["status"] == "completed", response
+    assert response["results"][0]["value"] == pytest.approx(800 / 12)
+    assert response["results"][0]["numerator"] == 8
+    assert response["results"][0]["denominator"] == 12
+    assert projections == [["Region"]]
+
+
+def test_different_dataset_calendar_buckets_and_background_results(client):
+    url = upload(client, b"Branch,Order_Date,Revenue,Units\nNorth,2024-01-01,10,1\nNorth,2024-01-31,30,2\nSouth,2024-02-15,70,3\nSouth,2024-02-18,90,4\n")
+    queued = ask(client, url, "Show monthly total revenue", background=True)
+    assert queued["status"] == "queued"
+    lookup = client.get(f"{url}/{queued['execution_id']}")
+    assert lookup.status_code == 200
+    result = lookup.json()
+    assert result["status"] == "completed", result
+    assert [row["groups"] for row in result["results"]] == [["2024-01"], ["2024-02"]]
+    assert [row["value"] for row in result["results"]] == [40, 160]
+    assert result["chart_data"][0]["y"] == [40, 160]
+    assert client.post(f"{url}/{queued['execution_id']}/resume").json() == result
+    compare = ask(client, url, "Which branch has the highest total revenue?")
+    assert compare["results"][0]["groups"] == ["South"]
+    assert compare["results"][0]["value"] == 160
+
+
+def test_groq_plan_is_validated_and_cannot_read_sensitive_columns_or_change_metric_definition(client):
+    prompts = []
+    plan = AnalyticalPlan(operation="aggregate", metric="Rainfall_mm", aggregation="mean")
+
+    def provider_response(request):
+        payload = json.loads(request.content)
+        prompts.append(payload)
+        assert payload["response_format"]["json_schema"]["strict"]
+        schema = payload["response_format"]["json_schema"]["schema"]
+        assert set(schema["required"]) == set(schema["properties"])
+        assert all("default" not in property_ for property_ in schema["properties"].values())
+        assert "secret@example.test" not in json.dumps(payload["messages"])
+        assert "Email" not in json.dumps(payload["messages"])
+        return completion(payload["model"], plan.model_dump(mode="json"))
+
+    tasks = AITasks(GroqProvider(Settings(_env_file=None, groq_api_key="mock", groq_model="configured/model"),
+                                 transport=httpx.MockTransport(provider_response)))
+    app.dependency_overrides[get_ai_tasks] = lambda: tasks
+    url = upload(client, b"Rainfall_mm,Email,Drought_Index\n10,secret@example.test,1\n20,hello@example.test,2\n")
+    first = ask(client, url, "What is a typical reading for precipitation?", use_ai=True)
+    assert first["status"] == "completed", first
+    assert first["results"][0]["value"] == 15
+    assert prompts[0]["model"] == "configured/model"
+    repeat = ask(client, url, "What is a typical reading for precipitation?", use_ai=True,
+                 conversation_id=first["conversation_id"])
+    assert repeat["status"] == "completed", repeat
+    assert len(prompts) == 1
+    plan.metric = "Drought_Index"
+    plan.aggregation = "percentage"
+    second = ask(client, url, "Assess how frequently it occurred.", use_ai=True)
+    assert second["status"] == "needs_clarification", second
+    plan.metric = "Email"
+    plan.aggregation = "count"
+    rejected = ask(client, url, "Inspect the details please.", use_ai=True)
+    assert rejected["status"] == "needs_clarification", rejected
+    assert rejected["results"] == []

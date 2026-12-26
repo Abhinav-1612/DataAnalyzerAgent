@@ -128,4 +128,6 @@ With Groq configured, you can request optional semantic descriptions or have the
 
 LangGraph now runs dataset preparation and conversational analytics. Preparation pauses for a cleaning decision and saves its checkpoint. Analytics can use a Groq-generated plan or a caller-supplied plan, and returns verified values with a Plotly-compatible chart when the result supports one. See the [workflow API walkthrough](backend/API.md#langgraph-workflows).
 
+Use the natural-language analytics API to ask ordinary English questions about a dataset. Common questions run locally. The optional Groq planner handles other phrasing, and all plans pass through the same validation and numerical checks. The API supports background runs and follow-up questions about previously returned groups. See the [natural-language analytics walkthrough](backend/API.md#natural-language-analytics).
+
 See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries and future phases. The dashboard integration and report exports remain future work.

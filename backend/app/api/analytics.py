@@ -1,0 +1,125 @@
+"""Natural-language analytics with synchronous or recoverable background runs."""
+
+from pathlib import Path
+from time import sleep
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from sqlalchemy.orm import Session
+
+from app.api.datasets import _get_or_404, get_storage_root
+from app.database.session import get_db
+from app.models import AnalyticsJob, Dataset, WorkflowRun
+from app.schemas.analytics import AnalyticsRequest, AnalyticsResponse
+from app.schemas.workflow import WorkflowRequest, WorkflowSnapshot
+from app.services.ai_tasks import AITasks, get_ai_tasks
+from app.services.workflows import (
+    WorkflowConflict, WorkflowNotFound, get_workflow, reserve_workflow, run_analytics_job, start_workflow,
+)
+
+router = APIRouter(prefix="/datasets/{dataset_id}/analytics", tags=["analytics"])
+Database = Annotated[Session, Depends(get_db)]
+Storage = Annotated[Path, Depends(get_storage_root)]
+Tasks = Annotated[AITasks, Depends(get_ai_tasks)]
+
+
+def _result(snapshot: WorkflowSnapshot) -> AnalyticsResponse:
+    payload = snapshot.result or {"answer": "The analysis is still running."}
+    return AnalyticsResponse(
+        execution_id=snapshot.workflow_id, dataset_id=snapshot.dataset_id, dataset_version=snapshot.dataset_version,
+        conversation_id=snapshot.conversation_id, status=snapshot.status, **payload,
+    )
+
+
+def _queued(run: WorkflowRun, dataset: Dataset, job: AnalyticsJob) -> AnalyticsResponse:
+    return AnalyticsResponse(
+        execution_id=run.id, dataset_id=dataset.dataset_id, dataset_version=job.dataset_version,
+        conversation_id=run.conversation_id, status="failed" if job.failure else "queued",
+        answer=job.failure or "The analysis is queued. Poll this execution ID for the result.",
+    )
+
+
+def _background(bind, dataset_pk: int, root: Path, ai: AITasks, execution_id: str) -> None:
+    with Session(bind) as db:
+        for attempt in range(3):
+            dataset = db.get(Dataset, dataset_pk)
+            if dataset is None:
+                return
+            try:
+                run_analytics_job(dataset, db, root, ai, execution_id)
+                return
+            except WorkflowConflict:
+                db.rollback()
+                if attempt < 2:
+                    sleep(0.25 * (attempt + 1))
+            except WorkflowNotFound:
+                return
+
+
+def _get_run(db: Session, dataset: Dataset, execution_id: UUID) -> WorkflowRun:
+    run = db.get(WorkflowRun, str(execution_id))
+    if run is None or run.dataset_pk != dataset.id or run.task != "analytics":
+        raise HTTPException(404, "Analysis was not found for this dataset.")
+    return run
+
+
+def _read(dataset: Dataset, db: Session, root: Path, run: WorkflowRun) -> AnalyticsResponse:
+    job = db.get(AnalyticsJob, run.id)
+    if job is not None and job.failure:
+        return _queued(run, dataset, job)
+    snapshot = get_workflow(dataset, db, root, run.id)
+    if job is not None and snapshot.status == "running" and not snapshot.agents:
+        return _queued(run, dataset, job)
+    return _result(snapshot)
+
+
+@router.post("", response_model=AnalyticsResponse, responses={202: {"description": "Background analysis accepted"}})
+def ask(
+    dataset_id: UUID, request: AnalyticsRequest, response: Response, background: BackgroundTasks,
+    db: Database, root: Storage, ai: Tasks,
+) -> AnalyticsResponse:
+    dataset = _get_or_404(db, dataset_id)
+    spec = WorkflowRequest(task="analytics", question=request.question, conversation_id=request.conversation_id, use_ai=request.use_ai)
+    try:
+        if request.background:
+            run = reserve_workflow(dataset, db, spec, background=True)
+            job = db.get(AnalyticsJob, run.id)
+            background.add_task(_background, db.get_bind(), dataset.id, root, ai, run.id)
+            response.status_code = 202
+            return _queued(run, dataset, job)
+        return _result(start_workflow(dataset, db, root, ai, spec))
+    except WorkflowNotFound as error:
+        raise HTTPException(404, str(error)) from None
+    except WorkflowConflict as error:
+        raise HTTPException(409, str(error)) from None
+
+
+@router.get("/{execution_id}", response_model=AnalyticsResponse)
+def status(dataset_id: UUID, execution_id: UUID, db: Database, root: Storage) -> AnalyticsResponse:
+    dataset = _get_or_404(db, dataset_id)
+    try:
+        return _read(dataset, db, root, _get_run(db, dataset, execution_id))
+    except WorkflowNotFound as error:
+        raise HTTPException(404, str(error)) from None
+
+
+@router.post("/{execution_id}/resume", response_model=AnalyticsResponse, status_code=202)
+def resume(
+    dataset_id: UUID, execution_id: UUID, response: Response, background: BackgroundTasks,
+    db: Database, root: Storage, ai: Tasks,
+) -> AnalyticsResponse:
+    dataset = _get_or_404(db, dataset_id)
+    run = _get_run(db, dataset, execution_id)
+    job = db.get(AnalyticsJob, run.id)
+    if job is None:
+        raise HTTPException(409, "Only background analyses can be requeued.")
+    try:
+        snapshot = _read(dataset, db, root, run)
+    except WorkflowNotFound as error:
+        raise HTTPException(404, str(error)) from None
+    if snapshot.status not in {"queued", "running"}:
+        response.status_code = 200
+        return snapshot
+    background.add_task(_background, db.get_bind(), dataset.id, root, ai, run.id)
+    return _queued(run, dataset, job)

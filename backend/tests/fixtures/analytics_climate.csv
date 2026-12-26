@@ -1,0 +1,13 @@
+Country,Region,Year,Rainfall_mm,Temperature_C,Crop_Yield,Drought_Status,Drought_Index,Sensor_Reading
+Aster,East,2018,10,20,1,Yes,1,10
+Aster,East,2019,20,22,2,No,2,20
+Aster,East,2020,30,24,3,Yes,3,
+Aster,East,2021,40,26,4,Yes,4,40
+Boreal,West,2018,20,10,2,No,2,20
+Boreal,West,2019,30,12,3,No,3,30
+Boreal,West,2020,40,14,4,Yes,4,40
+Boreal,West,2021,50,16,5,No,5,50
+Cedar,East,2018,30,30,3,Yes,3,30
+Cedar,East,2019,40,32,4,Yes,4,40
+Cedar,East,2020,50,34,5,,5,
+Cedar,East,2021,200,36,20,No,20,200

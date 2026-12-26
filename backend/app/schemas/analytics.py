@@ -1,0 +1,99 @@
+"""Structured analytical plans and results exposed by the natural-language API."""
+
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
+
+from app.core.llm.schemas import StrictResult
+from app.schemas.ai import PlanFilter
+
+Operation = Literal["aggregate", "group_aggregate", "correlation", "distribution", "time_series",
+                    "period_comparison", "missingness", "outliers", "clarify"]
+Aggregation = Literal["none", "mean", "median", "sum", "min", "max", "count", "count_rows",
+                      "count_distinct", "percentage"]
+
+
+class AnalyticsSort(StrictResult):
+    field: Literal["result", "group"]
+    direction: Literal["asc", "desc", "none"]
+
+
+class AnalyticalPlan(StrictResult):
+    operation: Operation
+    metric: str = ""
+    comparison_metric: str = ""
+    group_by: list[str] = Field(default_factory=list)
+    aggregation: Aggregation = "none"
+    filters: list[PlanFilter] = Field(default_factory=list)
+    sort: AnalyticsSort = Field(default_factory=lambda: AnalyticsSort(field="group", direction="none"))
+    limit: int = 10
+    visualization: Literal["auto", "bar", "line", "scatter", "histogram", "table", "none"] = "auto"
+    output: Literal["auto", "scalar", "table", "summary"] = "auto"
+    time_column: str = ""
+    time_grain: Literal["none", "year", "quarter", "month", "day"] = "none"
+    split_at: str = ""
+    split_inclusive: Literal["neither", "before", "after"] = "neither"
+    positive_value: str = ""
+    use_previous_selection: bool = False
+    bins: int = 10
+    outlier_method: Literal["iqr", "zscore"] = "iqr"
+    threshold: float = 1.5
+    clarification: str = ""
+
+    @model_validator(mode="after")
+    def check_bounds(self):
+        if not 1 <= self.limit <= 100 or not 2 <= self.bins <= 30 or not 0 < self.threshold <= 20:
+            raise ValueError("Result limits, bin counts or outlier thresholds are out of range.")
+        if len(self.group_by) > 3 or len(set(self.group_by)) != len(self.group_by) or len(self.filters) > 5:
+            raise ValueError("Use up to three distinct group dimensions and five filters.")
+        if any(len(value) > 255 for value in [
+            self.metric, self.comparison_metric, self.time_column, self.positive_value, self.split_at, *self.group_by,
+        ]):
+            raise ValueError("A column or analytical parameter is too long.")
+        if self.operation == "clarify" and not self.clarification.strip():
+            raise ValueError("A clarification plan requires a question.")
+        if self.operation != "clarify" and self.clarification:
+            raise ValueError("Only a clarification plan can carry a clarification question.")
+        if len(self.clarification) > 500:
+            raise ValueError("Clarification exceeds 500 characters.")
+        if self.output == "auto":
+            self.output = "scalar" if self.operation == "aggregate" else (
+                "summary" if self.operation in {"clarify", "correlation", "outliers"} else "table"
+            )
+        if self.output == "scalar" and self.operation not in {"aggregate", "correlation"}:
+            raise ValueError("A scalar output requires an ungrouped metric or correlation.")
+        return self
+
+
+# Groq strict schemas require the model to produce every property explicitly.
+# Keep defaults for local planning without sending defaulted fields to Groq.
+GroqAnalyticalPlan = create_model(
+    "GroqAnalyticalPlan", __base__=AnalyticalPlan,
+    **{name: (field.annotation, ...) for name, field in AnalyticalPlan.model_fields.items()},
+)
+
+
+class AnalyticsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1, max_length=1000)
+    conversation_id: int | None = Field(default=None, gt=0)
+    background: bool = False
+    use_ai: bool = True
+
+
+class AnalyticsResponse(BaseModel):
+    execution_id: UUID
+    dataset_id: UUID
+    dataset_version: int
+    conversation_id: int | None
+    status: Literal["queued", "running", "completed", "needs_clarification", "failed"]
+    answer: str
+    metric_definition: str = ""
+    results: list[dict] = Field(default_factory=list)
+    chart_data: list[dict] = Field(default_factory=list)
+    insights: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    plan: AnalyticalPlan | None = None

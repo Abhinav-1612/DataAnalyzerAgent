@@ -1,0 +1,452 @@
+"""Prepare bounded dataset projections and execute approved analytics operations."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from math import isclose, isfinite
+from pathlib import Path
+from threading import Event, Timer
+
+import duckdb
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+
+from app.config import settings
+from app.schemas.ai import PlanFilter, QueryPlan
+from app.schemas.analytics import AnalyticalPlan
+from app.schemas.semantic import SemanticProfile
+from app.services.analytics_planning import DIMENSIONS, NeedsClarification, public_columns
+from app.services.profiling import json_value
+from app.tools.analytical_execution import (
+    AnalysisError, PANDAS_OPERATORS, SQL_OPERATORS, PreparedAnalysis,
+    _filter_value, _kind, _normal, execute_aggregation, verify_aggregation,
+)
+
+AGGREGATES = {"aggregate", "group_aggregate", "time_series", "period_comparison"}
+NUMERIC_AGGREGATES = {"mean", "median", "sum", "min", "max"}
+MAX_PROJECTED_BYTES = 512 * 1024 * 1024
+
+
+@dataclass
+class PreparedAnalytics:
+    plan: AnalyticalPlan
+    data: pd.DataFrame
+    aliases: dict[str, str]
+    predicates: list[tuple[str, str, object]]
+    quality: dict[str, int | str] = field(default_factory=dict)
+    quality_rows: int | None = None
+    aggregate: PreparedAnalysis | None = None
+    assumptions: list[str] = field(default_factory=list)
+
+
+def _groups(plan: AnalyticalPlan, columns: dict) -> None:
+    if any(name not in columns or columns[name].role not in DIMENSIONS for name in plan.group_by):
+        raise NeedsClarification("Which dataset dimension should I group by? Identifiers, free text, and sensitive columns cannot be used.")
+    if any(columns[name].unique_count > 500 for name in plan.group_by):
+        raise NeedsClarification("Choose a grouping column with at most 500 distinct values, or use a coarser time period.")
+    if plan.operation == "aggregate" and plan.group_by:
+        raise NeedsClarification("Please specify a grouped aggregation for those dimensions.")
+    if plan.operation == "group_aggregate" and not plan.group_by:
+        raise NeedsClarification("Which column should the grouped results use?")
+    if plan.operation not in AGGREGATES and plan.group_by:
+        raise NeedsClarification("This operation summarizes the selected columns across the filtered rows. Choose an aggregation to group it.")
+
+
+def _validate(plan: AnalyticalPlan, columns: dict) -> None:
+    for name in [plan.metric, plan.comparison_metric, plan.time_column, *plan.group_by,
+                 *(predicate.column for predicate in plan.filters)]:
+        if name and name not in columns:
+            raise NeedsClarification("A requested column is unknown or is flagged as sensitive. Which available column should I use?")
+    _groups(plan, columns)
+    if plan.operation not in AGGREGATES and plan.aggregation != "none":
+        raise NeedsClarification("That operation does not take a separate aggregation.")
+    if plan.operation != "correlation" and plan.comparison_metric:
+        raise NeedsClarification("Choose one measure for this operation.")
+    if plan.positive_value and plan.aggregation != "percentage":
+        raise NeedsClarification("A positive category is only used when calculating a percentage.")
+    if plan.operation not in {"time_series", "period_comparison"} and (plan.time_column or plan.time_grain != "none" or plan.split_at):
+        raise NeedsClarification("Specify the time range as filters or request a time series or period comparison.")
+    if plan.operation == "time_series" and (plan.time_grain == "none" or plan.split_at):
+        raise NeedsClarification("Which calendar grain should I use for the trend?")
+    if plan.operation == "period_comparison" and (not plan.split_at or plan.time_grain != "none"):
+        raise NeedsClarification("What year or date should separate the two periods?")
+    if plan.operation in {"time_series", "period_comparison"}:
+        if not plan.time_column or columns[plan.time_column].role != "date_time":
+            raise NeedsClarification("Choose a recognized date or year column for the time comparison.")
+        if plan.time_column in plan.group_by or len(plan.group_by) > 2:
+            raise NeedsClarification("Choose up to two additional grouping dimensions besides time.")
+    if plan.operation in {"correlation", "outliers", "distribution"}:
+        names = [plan.metric, plan.comparison_metric] if plan.operation == "correlation" else [plan.metric]
+        if len(names) != len(set(names)) or any(not name or columns[name].role != "numerical_measure" for name in names):
+            raise NeedsClarification("This operation requires distinct numerical measures for its inputs.")
+    if plan.operation in AGGREGATES:
+        if plan.aggregation == "count_rows" and not plan.metric:
+            return
+        if not plan.metric or plan.aggregation in {"count_rows", "none"}:
+            raise NeedsClarification("Which column and aggregation should I use?")
+        role = columns[plan.metric].role
+        if plan.aggregation in NUMERIC_AGGREGATES and role != "numerical_measure" and not (
+            role == "date_time" and plan.aggregation in {"min", "max"}
+        ):
+            raise NeedsClarification("That aggregation needs a numerical measure or a date range operation.")
+        if plan.aggregation == "percentage" and role != "boolean" and not (role in DIMENSIONS - {"date_time"} and plan.positive_value):
+            raise NeedsClarification("Which binary indicator or explicit positive category defines the numerator? A continuous measure cannot define a percentage without an event rule.")
+
+
+def _time_groups(plan: AnalyticalPlan, values: pd.Series, kind: str) -> tuple[pd.Series, str]:
+    if plan.operation == "time_series":
+        if kind == "year":
+            if plan.time_grain != "year":
+                raise NeedsClarification("Year values cannot be grouped by month, quarter, or day. Which date column should I use?")
+            return values, "Time groups are calendar years."
+        if plan.time_grain == "year":
+            return values.dt.year.astype("Int64"), "Time groups are calendar years in UTC."
+        if plan.time_grain == "quarter":
+            result = values.dt.year.astype("Int64").astype("string") + "-Q" + values.dt.quarter.astype("Int64").astype("string")
+            return result, "Time groups are calendar quarters in UTC."
+        return values.dt.strftime("%Y-%m" if plan.time_grain == "month" else "%Y-%m-%d").astype("string"), (
+            f"Time groups are calendar {plan.time_grain}s in UTC."
+        )
+
+    split = plan.split_at
+    if kind == "year":
+        if len(split) != 4 or not split.isascii() or not split.isdecimal() or not 1800 <= int(split) <= 2200:
+            raise NeedsClarification("A calendar-year column needs a four-digit split year.")
+        lower, upper = int(split), int(split) + 1
+    else:
+        if len(split) == 4 and split.isascii() and split.isdecimal() and 1800 <= int(split) <= 2200:
+            lower, upper = pd.Timestamp(f"{split}-01-01", tz="UTC"), pd.Timestamp(f"{int(split) + 1}-01-01", tz="UTC")
+        elif len(split) == 10 and split[4:5] == "-" and split[7:8] == "-":
+            lower = pd.to_datetime(split, format="%Y-%m-%d", utc=True, errors="coerce")
+            if pd.isna(lower):
+                raise NeedsClarification("The split date is not valid.")
+            upper = lower + pd.Timedelta(days=1)
+        else:
+            raise NeedsClarification("Use a four-digit year or ISO date for the period split.")
+    before = values.lt(upper if plan.split_inclusive == "before" else lower).fillna(False)
+    after = values.ge(lower if plan.split_inclusive == "after" else upper).fillna(False)
+    result = pd.Series(pd.NA, index=values.index, dtype="string")
+    result.loc[before] = f"Through {split}" if plan.split_inclusive == "before" else f"Before {split}"
+    result.loc[after] = f"From {split}" if plan.split_inclusive == "after" else f"After {split}"
+    explanation = {
+        "neither": f"The split period {split} is excluded from both groups.",
+        "before": f"The split period {split} is included in the earlier group.",
+        "after": f"The split period {split} is included in the later group.",
+    }[plan.split_inclusive]
+    return result, explanation
+
+
+def _load(path: Path, names: list[str]) -> tuple[pd.DataFrame, int]:
+    with pq.ParquetFile(path) as parquet:
+        size = parquet.metadata.num_rows
+        if size > settings.workflow_max_analysis_rows:
+            raise AnalysisError("The dataset exceeds the configured workflow row limit.")
+        schema = parquet.schema_arrow.names
+        if any(name not in schema for name in names):
+            raise NeedsClarification("A selected column is absent from this dataset version.")
+        selected = {schema.index(name) for name in names}
+        projected_bytes = sum(
+            parquet.metadata.row_group(group).column(column).total_uncompressed_size
+            for group in range(parquet.num_row_groups) for column in selected
+        )
+        if projected_bytes > MAX_PROJECTED_BYTES:
+            raise AnalysisError("This projection exceeds the analytical memory budget. Select fewer columns.")
+        return (parquet.read(columns=names).to_pandas() if names else pd.DataFrame(index=range(size))), size
+
+
+def _label_value(values: pd.Series, candidate: str) -> str:
+    if values.eq(candidate).fillna(False).any():
+        return candidate
+    matches = values[values.str.casefold().eq(candidate.casefold()).fillna(False)].unique()
+    if len(matches) > 1:
+        raise NeedsClarification("Several labels match that spelling. Which exact category should I use?")
+    return str(matches[0]) if len(matches) else candidate
+
+
+def prepare(path: Path, profile: SemanticProfile, plan: AnalyticalPlan, selection: dict | None) -> PreparedAnalytics:
+    columns = public_columns(profile)
+    _validate(plan, columns)
+    cohort = selection if plan.use_previous_selection else None
+    if plan.use_previous_selection and (
+        not cohort or not cohort.get("values") or cohort.get("column") not in columns
+    ):
+        raise NeedsClarification("There is no verified group selection for this dataset version. Run a grouped comparison first.")
+    if plan.operation == "missingness" and not plan.filters and not cohort:
+        names = [plan.metric] if plan.metric else list(columns)
+        # The versioned semantic profile already stores these exact counts.
+        return PreparedAnalytics(
+            plan, pd.DataFrame(), {}, [], quality={name: profile.row_count - columns[name].nonmissing_count for name in names},
+            quality_rows=profile.row_count,
+        )
+    quality_names = ([plan.metric] if plan.metric else list(columns)) if plan.operation == "missingness" else []
+    names = list(dict.fromkeys([
+        *plan.group_by, *(name for name in [plan.metric, plan.comparison_metric, plan.time_column] if name),
+        *(predicate.column for predicate in plan.filters), *quality_names, *([cohort["column"]] if cohort else []),
+    ]))
+    raw, size = _load(path, names)
+    union = {name: f"c{i}" for i, name in enumerate(names)}
+    kinds = {name: _kind(profile, name) for name in names}
+    data = pd.DataFrame(index=raw.index)
+    data["_row"] = np.arange(size, dtype=np.int64)
+    for name in names:
+        data[union[name]] = _normal(raw[name], kinds[name])
+    try:
+        predicates = []
+        for predicate in plan.filters:
+            alias, kind = union[predicate.column], kinds[predicate.column]
+            value = _filter_value(predicate, kind)
+            if kind == "label":
+                value = _label_value(data[alias], value)
+            predicates.append((alias, predicate.operator, value))
+    except AnalysisError as error:
+        raise NeedsClarification(str(error)) from None
+    assumptions = []
+    if predicates:
+        assumptions.append("All requested filters are combined with AND. Rows with missing filter values are excluded.")
+    if cohort:
+        values = cohort["values"][:100]
+        data["_cohort"] = data[union[cohort["column"]]].isin(values)
+        predicates.append(("_cohort", "eq", True))
+        assumptions.append(f"Only the groups shown in the previous verified {cohort['column']} result were included.")
+    quality = {}
+    for index, name in enumerate(quality_names):
+        alias = f"missing_{index}"
+        data[alias] = raw[name].isna()
+        quality[name] = alias
+    prepared = PreparedAnalytics(plan, data, union, predicates, quality=quality, assumptions=assumptions)
+    if plan.operation not in AGGREGATES:
+        return prepared
+
+    groups = list(plan.group_by)
+    aliases = dict(union)
+    if plan.operation in {"time_series", "period_comparison"}:
+        time = plan.time_column
+        values, note = _time_groups(plan, data[union[time]], kinds[time])
+        data["_period"] = values
+        data["_valid_period"] = values.notna()
+        predicates.append(("_valid_period", "eq", True))
+        name = time if plan.operation == "time_series" else "Period"
+        if name in groups:
+            raise NeedsClarification("Choose grouping dimensions with names distinct from the time period.")
+        aliases[name] = "_period"
+        groups.insert(0, name)
+        assumptions.extend([note, "Rows without a usable time value are excluded."])
+    measure = plan.metric
+    if plan.aggregation == "percentage":
+        if kinds[measure] == "boolean":
+            indicator = data[union[measure]]
+            if (raw[measure].notna() & indicator.isna()).any():
+                raise NeedsClarification("The indicator contains labels beyond recognized true/false values. Clean it or specify a suitable binary column.")
+            if plan.positive_value:
+                positive = _filter_value(PlanFilter(column=measure, operator="eq", value=plan.positive_value), "boolean")
+                indicator = indicator.eq(positive)
+        else:
+            original = data[union[measure]]
+            positive = _label_value(original, plan.positive_value)
+            if not original.eq(positive).fillna(False).any():
+                raise NeedsClarification("The requested positive category was not observed. Which exact category should count as the event?")
+            if positive != plan.positive_value:
+                assumptions.append(f"The positive label matched the observed spelling {positive!r}.")
+            indicator = original.eq(positive)
+        data["_event"] = indicator
+        # Keep the metric alias separate from the grouping alias for the same source column.
+    if measure:
+        alias = "_event" if plan.aggregation == "percentage" else union[measure]
+        measure = "_metric"
+        while measure in aliases:
+            measure += "_"
+        aliases[measure] = alias
+    converted_filters = []
+    for index, (alias, operator, _) in enumerate(predicates):
+        name = f"_filter_{index}"
+        while name in aliases:
+            name += "_"
+        aliases[name] = alias
+        converted_filters.append(PlanFilter(column=name, operator=operator, value="bound"))
+    sort = plan.sort.direction
+    order = {"asc": "ascending", "desc": "descending", "none": "none"}[sort] if plan.sort.field == "result" else "none"
+    query = QueryPlan(
+        intent="aggregate", aggregation="true_rate" if plan.aggregation == "percentage" else plan.aggregation,
+        measure=measure, group_by=groups, filters=converted_filters, order=order, limit=plan.limit, clarification="",
+    )
+    prepared.aggregate = PreparedAnalysis(
+        data, aliases, [value for _, _, value in predicates], query,
+        group_descending=plan.sort.field == "group" and sort == "desc",
+    )
+    return prepared
+
+
+@contextmanager
+def _database(data: pd.DataFrame):
+    with duckdb.connect(config={"threads": 2, "memory_limit": "512MB", "enable_external_access": False}) as db:
+        db.register("dataset", data)
+        expired = Event()
+
+        def timeout():
+            expired.set()
+            db.interrupt()
+
+        timer = Timer(settings.workflow_query_timeout_seconds, timeout)
+        timer.daemon = True
+        timer.start()
+        try:
+            yield db
+        except duckdb.Error:
+            raise AnalysisError("The query exceeded its time limit." if expired.is_set() else "The query could not run within the available resources.") from None
+        finally:
+            timer.cancel()
+            timer.join()
+
+
+def _pandas_filtered(prepared: PreparedAnalytics) -> pd.DataFrame:
+    frame = prepared.data
+    for alias, operator, value in prepared.predicates:
+        column = frame[alias]
+        frame = frame.loc[(column.notna() & getattr(column, PANDAS_OPERATORS[operator])(value)).fillna(False)]
+    return frame
+
+
+def _rank_missing(counts: dict, count: int, plan: AnalyticalPlan) -> list[dict]:
+    rows = [{"column": name, "missing_count": value, "rows": count,
+             "missing_percentage": value * 100 / count if count else None} for name, value in counts.items()]
+    if plan.sort.field == "result":
+        direction = 1 if plan.sort.direction == "asc" else -1
+        rows.sort(key=lambda row: (direction * row["missing_count"], row["column"]))
+    else:
+        rows.sort(key=lambda row: row["column"], reverse=plan.sort.direction == "desc")
+    return rows[:plan.limit]
+
+
+def _bins(lo: float, hi: float, number: int) -> list[float]:
+    if lo == hi:
+        return [lo, hi]
+    # Weighted endpoints avoid an overflow computing hi - lo.
+    values = [float(lo * (1 - fraction) + hi * fraction) for fraction in np.linspace(0, 1, number + 1)]
+    return sorted(set(values))
+
+
+def _basic_result(rows: list[dict], matched: int, **extras) -> dict:
+    return {"rows": rows, "matched_rows": matched, **extras}
+
+
+def _outlier_bounds(threshold: float, center: float, spread: float, q3: float | None) -> tuple:
+    lower = center - spread * threshold
+    upper = (q3 if q3 is not None else center) + spread * threshold
+    if not isfinite(lower) or not isfinite(upper):
+        raise AnalysisError("Outlier bounds exceed the supported numeric range.")
+    return lower, upper
+
+
+def _run_statistics(prepared: PreparedAnalytics) -> dict:
+    plan = prepared.plan
+    if prepared.quality_rows is not None:
+        return _basic_result(_rank_missing(prepared.quality, prepared.quality_rows, plan), prepared.quality_rows)
+    where = " AND ".join(f"{alias} {SQL_OPERATORS[operator]} ?" for alias, operator, _ in prepared.predicates) or "TRUE"
+    args = [value for _, _, value in prepared.predicates]
+    with _database(prepared.data) as db:
+        matched = db.execute(f"SELECT count(*) FROM dataset WHERE {where}", args).fetchone()[0]
+        if plan.operation == "missingness":
+            names = list(prepared.quality)
+            if not names:
+                return _basic_result([], matched)
+            expressions = ", ".join(f"count(*) FILTER (WHERE {prepared.quality[name]})" for name in names)
+            counts = db.execute(f"SELECT {expressions} FROM dataset WHERE {where}", args).fetchone()
+            return _basic_result(_rank_missing(dict(zip(names, counts, strict=True)), matched, plan), matched)
+        metric = prepared.aliases[plan.metric]
+        base = f"dataset WHERE ({where}) AND {metric} IS NOT NULL"
+        if plan.operation == "correlation":
+            other = prepared.aliases[plan.comparison_metric]
+            joint = f"{base} AND {other} IS NOT NULL"
+            size, coefficient = db.execute(f"SELECT count(*), corr({metric}, {other}) FROM {joint}", args).fetchone()
+            value = coefficient if size >= 2 and coefficient is not None and isfinite(coefficient) else None
+            if value is not None:
+                value = max(-1.0, min(1.0, value))
+            points = db.execute(f"SELECT {metric}, {other} FROM {joint} ORDER BY _row LIMIT ?", [*args, plan.limit]).fetchall() if plan.visualization == "scatter" else []
+            return _basic_result([{"metric": plan.metric, "comparison_metric": plan.comparison_metric,
+                                  "correlation": value, "paired_rows": size}], matched,
+                                 points=[[json_value(a), json_value(b)] for a, b in points])
+        size, lo, hi = db.execute(f"SELECT count(*), min({metric}), max({metric}) FROM {base}", args).fetchone()
+        if plan.operation == "distribution":
+            if not size:
+                return _basic_result([], matched, observations=0)
+            edges = _bins(float(lo), float(hi), plan.bins)
+            conditions = " ".join(f"WHEN {metric} < ? THEN {bucket}" for bucket in range(len(edges) - 2))
+            bucket = f"CASE {conditions} ELSE {len(edges) - 2} END" if conditions else "0"
+            counts = dict(db.execute(
+                f"SELECT {bucket} AS bucket, count(*) FROM {base} GROUP BY bucket", [*edges[1:-1], *args],
+            ).fetchall())
+            rows = [{"lower": lower, "upper": upper, "count": counts.get(i, 0)}
+                    for i, (lower, upper) in enumerate(zip(edges, edges[1:]))]
+            return _basic_result(rows, matched, observations=size)
+        if size < 3:
+            return _basic_result([], matched, observations=size, outlier_count=0, lower_bound=None, upper_bound=None)
+        if plan.outlier_method == "iqr":
+            first, third = db.execute(f"SELECT quantile_cont({metric}, 0.25), quantile_cont({metric}, 0.75) FROM {base}", args).fetchone()
+            lower, upper = _outlier_bounds(plan.threshold, first, third - first, third)
+        else:
+            mean, deviation = db.execute(f"SELECT avg({metric}), stddev_pop({metric}) FROM {base}", args).fetchone()
+            lower, upper = _outlier_bounds(plan.threshold, mean, deviation, None)
+        statement = f"{base} AND ({metric} < ? OR {metric} > ?)"
+        total = db.execute(f"SELECT count(*) FROM {statement}", [*args, lower, upper]).fetchone()[0]
+        rows = [{"row_index": index, "value": json_value(value)} for index, value in db.execute(
+            f"SELECT _row, {metric} FROM {statement} ORDER BY _row LIMIT ?", [*args, lower, upper, plan.limit],
+        ).fetchall()]
+        return _basic_result(rows, matched, observations=size, outlier_count=total, lower_bound=lower, upper_bound=upper)
+
+
+def execute(prepared: PreparedAnalytics) -> dict:
+    return execute_aggregation(prepared.aggregate) if prepared.aggregate is not None else _run_statistics(prepared)
+
+
+def _independent(prepared: PreparedAnalytics) -> dict:
+    plan = prepared.plan
+    if prepared.quality_rows is not None:
+        counts = {name: max(0, count) for name, count in prepared.quality.items()}
+        return _basic_result(_rank_missing(counts, prepared.quality_rows, plan), prepared.quality_rows)
+    frame = _pandas_filtered(prepared)
+    if plan.operation == "missingness":
+        counts = {name: int(frame[alias].sum()) for name, alias in prepared.quality.items()}
+        return _basic_result(_rank_missing(counts, len(frame), plan), len(frame))
+    metric = prepared.aliases[plan.metric]
+    series = frame[metric].dropna()
+    if plan.operation == "correlation":
+        other = prepared.aliases[plan.comparison_metric]
+        pairs = frame[[metric, other]].dropna()
+        coefficient = pairs[metric].corr(pairs[other]) if len(pairs) >= 2 and pairs.nunique().min() > 1 else None
+        points = [[json_value(a), json_value(b)] for a, b in pairs.head(plan.limit).itertuples(index=False, name=None)] if plan.visualization == "scatter" else []
+        return _basic_result([{"metric": plan.metric, "comparison_metric": plan.comparison_metric,
+                              "correlation": json_value(coefficient), "paired_rows": len(pairs)}], len(frame), points=points)
+    size = len(series)
+    if plan.operation == "distribution":
+        if not size:
+            return _basic_result([], len(frame), observations=0)
+        edges = _bins(float(series.min()), float(series.max()), plan.bins)
+        counts = np.histogram(series.to_numpy(dtype=float), bins=edges)[0]
+        rows = [{"lower": a, "upper": b, "count": int(count)} for a, b, count in zip(edges, edges[1:], counts)]
+        return _basic_result(rows, len(frame), observations=size)
+    if size < 3:
+        return _basic_result([], len(frame), observations=size, outlier_count=0, lower_bound=None, upper_bound=None)
+    if plan.outlier_method == "iqr":
+        first, third = series.quantile([0.25, 0.75])
+        lower, upper = _outlier_bounds(plan.threshold, first, third - first, third)
+    else:
+        lower, upper = _outlier_bounds(plan.threshold, series.mean(), series.std(ddof=0), None)
+    extremes = series[series.lt(lower) | series.gt(upper)]
+    rows = [{"row_index": int(index), "value": json_value(value)} for index, value in extremes.head(plan.limit).items()]
+    return _basic_result(rows, len(frame), observations=size, outlier_count=len(extremes), lower_bound=lower, upper_bound=upper)
+
+
+def _equivalent(left, right) -> bool:
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(_equivalent(left[key], right[key]) for key in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(_equivalent(a, b) for a, b in zip(left, right))
+    if (isinstance(left, (int, float)) and isinstance(right, (int, float))
+            and (isinstance(left, float) or isinstance(right, float))):
+        return isclose(left, right, rel_tol=1e-9, abs_tol=1e-10)
+    return left == right
+
+
+def verify(prepared: PreparedAnalytics, observed: dict) -> bool:
+    return (verify_aggregation(prepared.aggregate, observed) if prepared.aggregate is not None
+            else _equivalent(_independent(prepared), observed))

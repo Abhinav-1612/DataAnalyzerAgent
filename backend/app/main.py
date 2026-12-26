@@ -11,6 +11,7 @@ from app.api.cleaning import router as cleaning_router
 from app.api.semantic import router as semantic_router
 from app.api.ai import router as ai_router
 from app.api.workflows import router as workflows_router
+from app.api.analytics import router as analytics_router
 from app.config import settings
 from app.database.init_db import initialize_database
 from app.utils.logging import configure_logging
@@ -45,3 +46,4 @@ app.include_router(cleaning_router, prefix="/api")
 app.include_router(semantic_router, prefix="/api")
 app.include_router(ai_router, prefix="/api")
 app.include_router(workflows_router, prefix="/api")
+app.include_router(analytics_router, prefix="/api")

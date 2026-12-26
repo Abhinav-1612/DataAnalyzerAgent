@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.ai import QueryPlan
 from app.schemas.cleaning import CleaningPlan
 
-WorkflowTask = Literal["prepare", "profile", "semantic", "analyze"]
+WorkflowTask = Literal["prepare", "profile", "semantic", "analyze", "analytics"]
 WorkflowStatus = Literal["running", "requires_selection", "requires_approval", "needs_clarification", "completed", "failed"]
 
 
@@ -28,7 +28,10 @@ class WorkflowRequest(BaseModel):
 
     @model_validator(mode="after")
     def check_task(self):
-        if self.task == "analyze":
+        if self.task == "analytics":
+            if not (self.question and self.question.strip()) or self.analysis_plan is not None:
+                raise ValueError("Natural-language analytics requires a question.")
+        elif self.task == "analyze":
             if not (self.question and self.question.strip()) and self.analysis_plan is None:
                 raise ValueError("Analysis requires a question or a structured analysis plan.")
             if not self.use_ai and self.analysis_plan is None:

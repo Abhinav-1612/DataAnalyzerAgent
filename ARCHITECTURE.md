@@ -72,6 +72,8 @@ LangGraph owns workflow transitions and persists JSON-compatible checkpoints in 
 
 Preparation routes through profiling, cleaning recommendations, human review, optional cleaning, and semantic analysis. Analytics routes through semantic analysis, structured query planning, DuckDB execution, optional Plotly visualization, and independent Pandas checks before release. The optional semantic and explanation calls can degrade gracefully. With no key, analytics can still execute an explicit structured plan.
 
+The natural-language endpoint uses the same analytics graph with an expanded plan schema. Local rules cover common English operations. Groq can propose a strict structured plan for other wording. The execution agent validates column roles and denominators, then reads one bounded Parquet projection for DuckDB execution and the independent Pandas check. Profiles supply exact unfiltered missingness counts. A new workflow can reuse a verified plan or a bounded selection of groups from the same conversation and dataset version.
+
 ## Typical analysis flow
 
 ```text

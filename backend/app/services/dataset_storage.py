@@ -15,7 +15,7 @@ import pandas as pd
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.models import Conversation, Dataset, DatasetSemanticProfile, DatasetVersion, WorkflowRun
+from app.models import AnalyticsJob, Conversation, Dataset, DatasetSemanticProfile, DatasetVersion, WorkflowRun
 from app.services.ingestion import DatasetIngestionError, load_dataset, parquet_compatible
 from app.services.profiling import profile_dataset
 
@@ -139,6 +139,9 @@ def read_preview(dataset: Dataset, storage_root: Path, offset: int, limit: int) 
 
 
 def delete_dataset(db: Session, dataset: Dataset, storage_root: Path) -> None:
+    db.execute(delete(AnalyticsJob).where(AnalyticsJob.workflow_id.in_(
+        select(WorkflowRun.id).where(WorkflowRun.dataset_pk == dataset.id),
+    )))
     db.execute(delete(WorkflowRun).where(WorkflowRun.dataset_pk == dataset.id))
     db.query(Conversation).filter_by(dataset_id=dataset.id).update({Conversation.dataset_id: None})
     db.execute(delete(DatasetSemanticProfile).where(DatasetSemanticProfile.dataset_pk == dataset.id))

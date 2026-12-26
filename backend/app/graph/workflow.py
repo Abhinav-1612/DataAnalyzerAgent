@@ -25,7 +25,7 @@ def _recommendation_route(state: WorkflowState) -> str:
 
 
 def _semantic_route(state: WorkflowState) -> str:
-    return "plan_query" if state["task"] == "analyze" and "terminal_status" not in state else "finalize"
+    return "plan_query" if state["task"] in {"analyze", "analytics"} and "terminal_status" not in state else "finalize"
 
 
 def _execution_route(state: WorkflowState) -> str:

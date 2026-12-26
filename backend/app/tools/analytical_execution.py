@@ -37,6 +37,7 @@ class PreparedAnalysis:
     aliases: dict[str, str]
     predicate_values: list[Any]
     plan: QueryPlan
+    group_descending: bool = False
 
 
 def _kind(profile: SemanticProfile, name: str) -> str:
@@ -161,7 +162,8 @@ def execute_aggregation(prepared: PreparedAnalysis) -> dict:
     ]
     where = f" WHERE {' AND '.join(filters)}" if filters else ""
     group_by = f" GROUP BY {', '.join(groups)}" if groups else ""
-    order = [f"{column} ASC NULLS LAST" for column in groups]
+    group_direction = "DESC" if prepared.group_descending else "ASC"
+    order = [f"{column} {group_direction} NULLS LAST" for column in groups]
     if plan.order != "none":
         order.insert(0, f"metric {'ASC' if plan.order == 'ascending' else 'DESC'} NULLS LAST")
     order_by = f" ORDER BY {', '.join(order)}" if order else ""
@@ -233,7 +235,9 @@ def verify_aggregation(prepared: PreparedAnalysis, observed: dict) -> bool:
             counts = values = sizes
         table = pd.DataFrame({"metric": values, "observations": counts}).reset_index()
         sort_columns = [*by] if plan.order == "none" else ["metric", *by]
-        ascending = [True] * len(by) if plan.order == "none" else [plan.order == "ascending", *([True] * len(by))]
+        ascending = [not prepared.group_descending] * len(by)
+        if plan.order != "none":
+            ascending.insert(0, plan.order == "ascending")
         table = table.sort_values(sort_columns, ascending=ascending, na_position="last", kind="stable").head(plan.limit)
         expected = [_row(record[:-2], record[-2], record[-1]) for record in table.itertuples(index=False, name=None)]
     else:

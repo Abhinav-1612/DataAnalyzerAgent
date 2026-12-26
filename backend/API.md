@@ -358,3 +358,42 @@ With Groq configured, start a workflow with a question such as `{"task":"analyze
 On the sample CSV, the filter leaves two rows. The verified averages are 1000 for C and 2 for B. The chart uses the same values. The analyst supports allowlisted aggregation, sorting, grouping and typed filters, up to 100 result rows. `true_rate` is a proportion from 0 to 1 over observed boolean values. Set `visualize:false` to skip the chart, or `explain:true` to ask Groq to select highlights from facts after Pandas verifies them. Analytical execution reads only the projected columns and applies `WORKFLOW_MAX_ANALYSIS_ROWS` and `WORKFLOW_QUERY_TIMEOUT_SECONDS`.
 
 The trace records actual agent actions, timestamps, retry counts, sanitized errors, and summary counts. A failed Critic check withholds the result and chart. `needs_clarification` returns a follow-up question and conversation ID. A missing key produces an explicit workflow error for natural-language planning, while deterministic preparation, profiling, and explicit plans remain available.
+
+## Natural-language analytics
+
+Upload a dataset and use the returned ID. For a fully local walkthrough, upload `backend/tests/fixtures/analytics_climate.csv`.
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /api/datasets/{dataset_id}/analytics` | Ask a question. Returns the verified answer or a clarification. Set `background: true` for an immediate `202` and execution ID. |
+| `GET /api/datasets/{dataset_id}/analytics/{execution_id}` | Retrieve the current status or finished payload. |
+| `POST /api/datasets/{dataset_id}/analytics/{execution_id}/resume` | Requeue an unfinished background job after contention or a worker restart. |
+
+Send this JSON to the start endpoint:
+
+```json
+{"question":"Which country has the highest drought rate?","use_ai":false}
+```
+
+The example returns **Aster at 75%**. Three of its four observed status values are positive. Each response includes `answer`, `metric_definition`, `results`, `chart_data`, `insights`, `assumptions`, `limitations`, `execution_id`, and the plan when available. A result row for the example is:
+
+```json
+{"groups":["Aster"],"value":75.0,"observations":4,"numerator":3,"denominator":4}
+```
+
+Use the returned `conversation_id` with “Show the top 10” to keep the previous metric and change its limit. Then ask “Now compare their rainfall” with that same ID. The last question is filtered to the groups actually returned by the previous verified result. Unfinished, failed, or older dataset versions do not establish a new selection.
+
+Common English questions run locally. With Groq configured, other wording can produce a strict JSON plan. The planner receives column metadata and a short conversation summary. DuckDB executes the allowed operation using bound filter values, and Pandas verifies the values before the graph releases the result. Outputs describe the denominator, calendar boundaries, and unsupported or ambiguous requests.
+
+| Analysis | Example or interpretation |
+| --- | --- |
+| Aggregations and rankings | “Show the top 10 countries by average rainfall.” Grouped results support counts, distinct counts, means, medians, sums, minima, maxima, and percentages. |
+| Filters | “What is average rainfall where country equals Aster?” Use `and` for several conditions. |
+| Time series and split periods | “What is the yearly drought rate trend?” For “before and after 2020,” the split year is excluded. Ask “before and since 2020” to include it in the later period. |
+| Correlation | “Is rainfall correlated with crop yield?” Pearson correlation uses rows with both measures observed. It does not establish causation. |
+| Distribution and outliers | “Show the distribution of crop yield in 4 bins” or “Find rainfall outliers using z-score threshold 2.” Outlier indices are zero-based positions in the analyzed version. |
+| Missingness | “Which columns have the highest missing-value percentage?” The denominator is all rows within the analysis scope. |
+
+A percentage requires a valid binary indicator or an explicit positive category, such as “What percentage of Region is East?” The denominator includes only rows with an observed indicator or category after filtering. A severity index alone cannot define an event rate. The engine asks for clarification when the event, time field, or requested scope is unclear.
+
+Queries are bounded to 100 returned rows or groups, 30 histogram bins, five filters, and three grouping dimensions. The executor projects relevant columns and reuses the projection for verification in the same run. Background jobs persist their inputs and execution IDs. After a restart, requeue an unfinished job with the resume endpoint. The single local worker setup does not require a separate queue service.
