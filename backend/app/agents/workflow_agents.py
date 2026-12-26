@@ -13,6 +13,7 @@ from app.core.llm.exceptions import LLMError
 from app.agents import natural_analytics
 from app.core.llm.schemas import ConversationTurn
 from app.graph.state import WorkflowContext, WorkflowState
+from app.graph.activity import running_agent
 from app.models import WorkflowRun
 from app.schemas.ai import QueryPlan
 from app.schemas.cleaning import ApprovedCleaningPlan, CleaningPlan
@@ -71,7 +72,8 @@ def traced(agent: str, task: str, action: Callable):
         retries = 0
         while True:
             try:
-                updates, outputs, warnings = action(state, context)
+                with running_agent(state["workflow_id"], agent=agent, task=task, started_at=started, retry_count=retries):
+                    updates, outputs, warnings = action(state, context)
                 failed = False
                 break
             except Exception as error:

@@ -1,12 +1,25 @@
-import { Bell, ChevronDown, Search } from 'lucide-react'
+import { ChevronRight, Menu, Moon, Sun } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
+import { useWorkspace } from '../context/workspace'
 
-function Topbar() {
-  return (
-    <header className="flex h-[72px] items-center justify-between border-b border-slate-200 bg-white px-5 sm:px-8 lg:px-10">
-      <div className="flex items-center gap-2 text-sm text-slate-400"><span className="hidden sm:inline">Workspace</span><span className="hidden sm:inline">/</span><span className="font-semibold text-slate-800">Overview</span></div>
-      <div className="flex items-center gap-3"><button aria-label="Search" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><Search size={18} /></button><button aria-label="Notifications" className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100"><Bell size={18} /><span className="absolute right-2 top-2 size-1.5 rounded-full bg-indigo-500" /></button><button className="flex items-center gap-2 rounded-xl border border-slate-200 py-1.5 pl-1.5 pr-2 text-sm font-medium"><span className="flex size-8 items-center justify-center rounded-lg bg-amber-100 text-xs font-bold text-amber-800">IF</span><span className="hidden sm:inline">My workspace</span><ChevronDown size={15} className="text-slate-400" /></button></div>
-    </header>
-  )
+const names = { analysis: 'New analysis', datasets: 'My datasets', history: 'Analysis history', reports: 'Reports', settings: 'Settings' }
+
+export default function Topbar({ openMenu }) {
+  const { pathname } = useLocation()
+  const { health, settings, updateSettings } = useWorkspace()
+  const section = names[pathname.split('/')[1]] || 'Dashboard'
+  const dark = settings.theme === 'dark' || (settings.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  return <header className="topbar">
+    <div className="breadcrumb">
+      <button type="button" className="icon-button mobile-only" aria-label="Open navigation" onClick={openMenu}><Menu size={21} /></button>
+      <Link to="/" className="desktop-crumb">Workspace</Link><ChevronRight size={14} className="desktop-crumb" /><strong>{section}</strong>
+    </div>
+    <div className="topbar-actions">
+      <Link to="/settings" className={'api-status ' + (health.error ? 'offline' : health.loading ? 'checking' : '')}>
+        <span />{health.error ? 'API offline' : health.loading ? 'Checking API' : 'API connected'}
+      </Link>
+      <button type="button" className="icon-button theme-toggle" aria-label={dark ? 'Use light theme' : 'Use dark theme'}
+        onClick={() => updateSettings({ theme: dark ? 'light' : 'dark' })}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
+    </div>
+  </header>
 }
-
-export default Topbar

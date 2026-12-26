@@ -1,19 +1,85 @@
-import { ArrowRight, ArrowUpRight, BarChart3, Clock3, Database, FileSpreadsheet, Plus, Sparkles, UploadCloud } from 'lucide-react'
-import { Link } from 'react-router-dom'
-import StatCard from '../components/StatCard'
+import { useCallback, useState } from 'react'
+import { Activity, ArrowRight, ChartNoAxesCombined, Database, MessageSquareText, ShieldCheck, Sparkles, Upload } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
+import { getHistory, getProfile, getQuestions } from '../services/api'
+import { useWorkspace } from '../context/workspace'
+import useResource from '../hooks/useResource'
+import { analysisLink, number, percent } from '../utils/format'
+import DashboardCard from '../components/DashboardCard'
+import DatasetUpload from '../components/DatasetUpload'
+import { AnalysisList, DatasetList } from '../components/WorkspaceLists'
+import { Dialog, EmptyState, Heading, Panel, ResourceState } from '../components/UI'
 
-function DashboardPage() {
-  return (
-    <div className="space-y-8">
-      <section className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end"><div><p className="mb-2 text-sm font-medium text-indigo-600">Your workspace</p><h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">Good morning <span aria-hidden="true">👋</span></h1><p className="mt-2 text-sm text-slate-500">Your data workspace is ready. What would you like to explore?</p></div><button className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-200 transition hover:bg-indigo-700"><Plus size={17} />New analysis</button></section>
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><StatCard label="Datasets" value="0" detail="Upload your first dataset" icon={Database} tint="indigo" /><StatCard label="Analyses run" value="0" detail="Your insights will show here" icon={BarChart3} tint="emerald" /><StatCard label="Data sources" value="0" detail="CSV and Excel supported" icon={FileSpreadsheet} tint="amber" /><StatCard label="Time saved" value="—" detail="Tracked as you work" icon={Clock3} tint="violet" /></section>
-      <section className="grid gap-5 xl:grid-cols-[1.6fr_1fr]">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm shadow-slate-100/70 sm:p-6"><div className="flex items-center justify-between"><div><h2 className="font-semibold text-slate-900">Recent analyses</h2><p className="mt-1 text-xs text-slate-500">Your latest work will show up here</p></div><button className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700">View all <ArrowRight size={14} /></button></div><div className="mt-5 flex min-h-48 flex-col items-center justify-center rounded-xl bg-slate-50/80 px-6 text-center"><span className="flex size-10 items-center justify-center rounded-xl bg-white text-slate-400 shadow-sm"><BarChart3 size={18} /></span><p className="mt-3 text-sm font-medium text-slate-700">No analyses yet</p><p className="mt-1 max-w-xs text-xs leading-5 text-slate-500">Upload a dataset to start your first analysis.</p></div></div>
-        <div className="flex flex-col rounded-2xl bg-indigo-600 p-6 text-white shadow-lg shadow-indigo-200/70"><div className="flex items-center gap-2 text-indigo-100"><Sparkles size={17} /><span className="text-xs font-semibold uppercase tracking-wider">Get started</span></div><h2 className="mt-4 text-xl font-semibold tracking-tight">Bring your data into focus.</h2><p className="mt-2 text-sm leading-6 text-indigo-100">Upload a dataset and ask a question in plain language. InsightForge will help you find the signal.</p><div className="mt-6 rounded-xl border border-white/20 bg-white/10 p-4"><div className="flex items-center gap-3"><span className="flex size-9 items-center justify-center rounded-lg bg-white/15"><UploadCloud size={18} /></span><div><p className="text-sm font-semibold">Upload a dataset</p><p className="mt-0.5 text-xs text-indigo-100">CSV or Excel, up to 50 MB</p></div></div><button className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-white px-3 py-2.5 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50">Choose a file <ArrowUpRight size={15} /></button></div><p className="mt-auto pt-5 text-xs text-indigo-200">Your original files stay yours. Start with one dataset.</p></div>
-      </section>
-      <section className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-7 text-center sm:px-10"><div className="mx-auto flex size-11 items-center justify-center rounded-2xl bg-slate-100 text-slate-500"><Database size={20} /></div><h2 className="mt-4 text-sm font-semibold text-slate-800">Your datasets will appear here</h2><p className="mx-auto mt-1 max-w-md text-xs leading-5 text-slate-500">Keep your files and analysis context together. Upload a CSV or Excel file to begin.</p><Link to="/datasets" className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700">Explore datasets <ArrowRight size={14} /></Link></section>
+export default function DashboardPage() {
+  const { datasets, settings } = useWorkspace()
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const navigate = useNavigate()
+  const items = datasets.data || []
+  const recent = items.slice(0, 5)
+  const sampleIds = recent.map((item) => item.dataset_id).join(',')
+  const latest = recent[0]?.dataset_id
+  const history = useResource(useCallback((signal) => getHistory({ limit: 5 }, signal), []))
+  const quality = useResource(useCallback(async (signal) => {
+    if (!sampleIds) return []
+    const records = await Promise.allSettled(sampleIds.split(',').map((id) => getProfile(id, signal)))
+    const loaded = records.filter((entry) => entry.status === 'fulfilled').map((entry) => entry.value)
+    if (!loaded.length) throw records[0].reason
+    return loaded
+  }, [sampleIds]))
+  const suggestions = useResource(useCallback(async (signal) => latest ? (await getQuestions(latest, signal)).suggested_questions : [], [latest]))
+  const profiles = quality.data || []
+  const totalCells = profiles.reduce((sum, item) => sum + item.row_count * item.column_count, 0)
+  const missing = profiles.reduce((sum, item) => sum + item.missing_value_count, 0)
+  const duplicates = profiles.reduce((sum, item) => sum + item.duplicate_row_count, 0)
+
+  function uploaded(item) {
+    setUploadOpen(false)
+    navigate('/datasets/' + item.dataset_id)
+  }
+
+  return <div className="page-stack">
+    <Heading title="Dashboard" description="Manage datasets and explore answers backed by your data.">
+      <button type="button" className="button primary" onClick={() => setUploadOpen(true)}><Upload size={17} /> Upload dataset</button>
+    </Heading>
+    <section className="welcome-grid">
+      <div className="welcome-card">
+        <span className="welcome-mark"><ChartNoAxesCombined size={24} /></span>
+        <h2>Welcome, {settings.name.split(' ')[0]}.</h2>
+        <p>Bring a dataset into your workspace, check its quality, and ask questions in plain English.</p>
+        <Link className="button primary" to={analysisLink(latest)}><Sparkles size={17} /> Start an analysis <ArrowRight size={15} /></Link>
+      </div>
+      <Panel title="Quick upload" description="Start with a file from your computer." className="quick-panel">
+        <DatasetUpload compact onUploaded={uploaded} />
+      </Panel>
+    </section>
+    <div className="dashboard-metrics grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <DashboardCard title="Datasets" value={number(datasets.data?.length)} note="Available in this workspace" icon={Database} />
+      <DashboardCard title="Data completeness" value={totalCells ? percent(100 * (totalCells - missing) / totalCells) : '—'}
+        note={profiles.length ? 'Across ' + profiles.length + ' recent datasets' : 'Upload a dataset to measure'} icon={ShieldCheck} tone="mint" />
+      <DashboardCard title="Missing cells" value={profiles.length ? number(missing) : '—'} note="In the recent dataset profiles" icon={Activity} tone="amber" />
+      <DashboardCard title="Duplicate rows" value={profiles.length ? number(duplicates) : '—'} note="In the recent dataset profiles" icon={ChartNoAxesCombined} />
     </div>
-  )
+    {quality.error && <Panel title="Quality summary"><ResourceState resource={quality}>{() => null}</ResourceState></Panel>}
+    <div className="dashboard-lists">
+      <Panel title="Recent datasets" action={<Link className="text-link" to="/datasets">View all <ArrowRight size={15} /></Link>}>
+        <ResourceState resource={datasets}>{() => <DatasetList items={recent} compact />}</ResourceState>
+      </Panel>
+      <Panel title="Recent analyses" action={<Link className="text-link" to="/history">View history <ArrowRight size={15} /></Link>}>
+        <ResourceState resource={history}>{(entries) => <AnalysisList items={entries} />}</ResourceState>
+      </Panel>
+    </div>
+    <Panel title="Suggested questions" description={latest ? 'Based on ' + recent[0].name : 'Questions are generated from your dataset profile.'}>
+      <ResourceState resource={suggestions}>{(questions) => questions.length > 0
+        ? <div className="suggestion-grid">{questions.slice(0, 4).map((item) =>
+          <Link key={item.question} className="suggestion" to={analysisLink(latest, null, item.question)}>
+            <MessageSquareText size={18} /> <span>{item.question}</span><ArrowUpRightIcon />
+          </Link>)}</div>
+        : <EmptyState compact icon={Sparkles} title="No suggested questions yet" description="Upload a dataset to get questions based on its columns." />}</ResourceState>
+    </Panel>
+    {uploadOpen && <Dialog title="Upload dataset" close={() => setUploadOpen(false)}><DatasetUpload onUploaded={uploaded} /></Dialog>}
+  </div>
 }
 
-export default DashboardPage
+function ArrowUpRightIcon() {
+  return <ArrowRight size={15} className="suggestion-arrow" />
+}

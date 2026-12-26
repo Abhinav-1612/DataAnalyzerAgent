@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.graph.state import WorkflowContext, WorkflowState
+from app.graph.activity import PENDING_NODES, active_agent
 from app.graph.workflow import compile_workflow
 from app.models import AnalyticsJob, Conversation, Dataset, WorkflowRun
 from app.schemas.workflow import AgentEvent, WorkflowRequest, WorkflowResume, WorkflowSnapshot
@@ -113,6 +114,16 @@ def _snapshot(graph, run: WorkflowRun, dataset: Dataset) -> WorkflowSnapshot:
             started_at=pending["started_at"], completed_at=None, retry_count=0,
             inputs={"dataset_version": pending["dataset_version"]},
         ).model_dump(mode="json"))
+    elif status == "running":
+        current = active_agent(run.id)
+        if current is not None:
+            events.append(current.model_dump(mode="json"))
+        else:
+            for node in checkpoint.next:
+                if node in PENDING_NODES:
+                    agent, task = PENDING_NODES[node]
+                    events.append(AgentEvent(agent=agent, task=task, status="pending", started_at=None,
+                                             completed_at=None, retry_count=0).model_dump(mode="json"))
     validated = bool(state.get("validation_result", {}).get("passed")) and status == "completed"
     return WorkflowSnapshot(
         workflow_id=run.id, dataset_id=dataset.dataset_id, dataset_version=state.get("dataset_version", dataset.current_version),

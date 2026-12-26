@@ -1,11 +1,13 @@
 """Natural-language analytics with synchronous or recoverable background runs."""
 
 from pathlib import Path
+from datetime import timezone
 from time import sleep
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.datasets import _get_or_404, get_storage_root
@@ -16,12 +18,54 @@ from app.schemas.workflow import WorkflowRequest, WorkflowSnapshot
 from app.services.ai_tasks import AITasks, get_ai_tasks
 from app.services.workflows import (
     WorkflowConflict, WorkflowNotFound, get_workflow, reserve_workflow, run_analytics_job, start_workflow,
+    open_workflow_graph, _config,
 )
 
 router = APIRouter(prefix="/datasets/{dataset_id}/analytics", tags=["analytics"])
+history_router = APIRouter(prefix="/analytics", tags=["analytics"])
 Database = Annotated[Session, Depends(get_db)]
 Storage = Annotated[Path, Depends(get_storage_root)]
 Tasks = Annotated[AITasks, Depends(get_ai_tasks)]
+
+
+@history_router.get("/history")
+def history(
+    db: Database, root: Storage, dataset_id: UUID | None = None,
+    conversation_id: Annotated[int | None, Query(gt=0)] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> list[dict]:
+    query = select(WorkflowRun, Dataset, AnalyticsJob).join(Dataset, Dataset.id == WorkflowRun.dataset_pk).outerjoin(
+        AnalyticsJob, AnalyticsJob.workflow_id == WorkflowRun.id,
+    ).where(WorkflowRun.task == "analytics")
+    if dataset_id is not None:
+        query = query.where(Dataset.dataset_id == str(dataset_id))
+    if conversation_id is not None:
+        query = query.where(WorkflowRun.conversation_id == conversation_id)
+    rows = db.execute(query.order_by(WorkflowRun.created_at.desc(), WorkflowRun.id.desc()).limit(limit)).all()
+    groups = {}
+    for run, dataset, job in rows:
+        groups.setdefault(dataset.dataset_id, []).append((run, dataset, job))
+    entries = {}
+    for public_id, group in groups.items():
+        try:
+            with open_workflow_graph(root, public_id) as graph:
+                for run, dataset, job in group:
+                    state = graph.get_state(_config(run.id)).values
+                    status = "failed" if job and job.failure else state.get("terminal_status")
+                    status = status or ("running" if state else "queued")
+                    created = run.created_at
+                    if created.tzinfo is None:
+                        created = created.replace(tzinfo=timezone.utc)
+                    entries[run.id] = {
+                        "execution_id": run.id, "dataset_id": public_id, "dataset_name": dataset.name,
+                        "conversation_id": run.conversation_id, "created_at": created,
+                        "question": state.get("user_question") or (job.request.get("question") if job else None),
+                        "status": status,
+                        "answer": (state.get("final_result") or {}).get("answer") or (job.failure if job else None),
+                    }
+        except WorkflowNotFound:
+            continue
+    return [entries[run.id] for run, _, _ in rows if run.id in entries]
 
 
 def _result(snapshot: WorkflowSnapshot) -> AnalyticsResponse:

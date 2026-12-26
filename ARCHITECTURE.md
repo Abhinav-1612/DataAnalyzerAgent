@@ -44,7 +44,7 @@
 └── ARCHITECTURE.md
 ```
 
-The project includes a FastAPI backend, SQLite storage, and a React dashboard shell. The backend ingests and profiles datasets, supports approved and versioned cleaning, builds semantic profiles, and uses LangGraph to run preparation and analytics workflows. The frontend uses JavaScript and JSX.
+The project includes a FastAPI backend, SQLite storage, and a React workspace built with JavaScript and JSX. The backend ingests and profiles datasets, supports approved and versioned cleaning, builds semantic profiles, and uses LangGraph to run preparation and analytics workflows. The browser reads dataset and analysis history from the API, polls background executions and agent status, and renders the verified Plotly specifications. Theme, display name, and AI-assisted planning preferences are stored in the browser.
 
 ## Backend responsibilities
 

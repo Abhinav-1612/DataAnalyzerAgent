@@ -124,6 +124,11 @@ def get_datasets(
     return [_metadata(dataset) for dataset in list_datasets(db)]
 
 
+@router.get("/upload-policy")
+def upload_policy() -> dict:
+    return {"max_size_bytes": settings.max_upload_size_bytes, "extensions": sorted(SUPPORTED_EXTENSIONS)}
+
+
 @router.get("/{dataset_id}", response_model=DatasetMetadata)
 def get_dataset_metadata(
     dataset_id: UUID,

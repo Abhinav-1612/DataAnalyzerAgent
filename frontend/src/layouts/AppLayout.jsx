@@ -1,17 +1,17 @@
+import { useState } from 'react'
 import { Outlet } from 'react-router-dom'
 import Sidebar from '../components/Sidebar'
 import Topbar from '../components/Topbar'
 
-function AppLayout() {
-  return (
-    <div className="min-h-screen bg-[#f7f8fa] text-slate-900 lg:flex">
-      <Sidebar />
-      <div className="min-w-0 flex-1">
-        <Topbar />
-        <main className="mx-auto w-full max-w-[1440px] px-5 py-7 sm:px-8 lg:px-10"><Outlet /></main>
-      </div>
+export default function AppLayout() {
+  const [menu, setMenu] = useState(false)
+  return <div className="app-shell" onKeyDown={(event) => { if (event.key === 'Escape') setMenu(false) }}>
+    <a className="skip-link" href="#workspace">Skip to content</a>
+    {menu && <button type="button" className="nav-overlay" aria-label="Close navigation" onClick={() => setMenu(false)} />}
+    <Sidebar open={menu} close={() => setMenu(false)} />
+    <div className="app-body">
+      <Topbar openMenu={() => setMenu(true)} />
+      <main id="workspace" className="workspace"><Outlet /></main>
     </div>
-  )
+  </div>
 }
-
-export default AppLayout

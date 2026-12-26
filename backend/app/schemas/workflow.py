@@ -68,8 +68,8 @@ class WorkflowResume(BaseModel):
 class AgentEvent(BaseModel):
     agent: str
     task: str
-    status: Literal["completed", "failed", "degraded", "waiting"]
-    started_at: datetime
+    status: Literal["pending", "running", "completed", "failed", "degraded", "waiting"]
+    started_at: datetime | None
     completed_at: datetime | None
     retry_count: int
     inputs: dict = Field(default_factory=dict)

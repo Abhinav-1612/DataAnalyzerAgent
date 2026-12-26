@@ -14,15 +14,15 @@ InsightForge AI is a data analytics workspace for uploading CSV and Excel files,
 .
 ├── backend/
 │   ├── app/
-│   │   ├── agents/          # logical agent roles (later phase)
+│   │   ├── agents/          # specialized workflow agents
 │   │   ├── api/             # health and dataset API routes
 │   │   ├── core/            # shared infrastructure helpers
 │   │   ├── database/        # engine, session, and initialization
-│   │   ├── graph/           # workflow orchestration (later phase)
+│   │   ├── graph/           # LangGraph orchestration and activity
 │   │   ├── models/          # Dataset and Conversation SQLAlchemy models
 │   │   ├── schemas/         # Pydantic API schemas
 │   │   ├── services/        # ingestion, storage, and profiling
-│   │   ├── tools/           # deterministic analysis tools (later phase)
+│   │   ├── tools/           # deterministic analysis tools
 │   │   ├── utils/           # structured logging
 │   │   └── main.py          # FastAPI app and lifespan
 │   ├── storage/             # local uploads/artifacts
@@ -93,6 +93,17 @@ npm run dev
 
 Open the Vite URL printed in the terminal (normally `http://localhost:5173`). FastAPI documentation is at `http://localhost:8000/docs`.
 
+## Browser workflow
+
+1. On the Dashboard, upload a CSV or Excel file. The dataset opens with its profile and six inspection tabs.
+2. In **Cleaning**, select a recommendation, preview the before/after changes, and choose **Approve and apply**. Version history records the new version.
+3. Select **Analyze dataset** and send a question. The response shows the metric definition, calculated values, validation status, and a Plotly chart when the result supports one. Expand **Agent activity** to inspect the backend workflow.
+4. Ask a follow-up in the same conversation. Open **Reports** to download CSV or JSON, or print a completed analysis. The Plotly toolbar can download the chart as an image.
+
+For a sample, upload `backend/tests/fixtures/analytics_climate.csv` and ask “Show the top 2 countries by average rainfall,” then “Now compare their rainfall.” The built-in planner supports these questions without a Groq key. For other phrasing, enable AI-assisted planning in **Settings** and configure Groq on the backend.
+
+Run the frontend checks from `frontend` with `npm run lint` and `npm run build`. To test the production bundle locally with the default backend CORS setting, run `npm run preview -- --port 5173 --strictPort` after stopping the Vite development server. For other frontend origins, set `FRONTEND_ORIGIN` on the backend.
+
 ## Health endpoint
 
 `GET http://localhost:8000/api/health` returns:
@@ -132,4 +143,4 @@ Use the natural-language analytics API to ask ordinary English questions about a
 
 Analytics responses include responsive Plotly figures when the data supports a chart. The Critic verifies the chart and written answer alongside the numerical results, and the workflow can retry a presentation error once. See [chart selection and validation](backend/API.md#plotly-figures-and-validation).
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries and future phases. The dashboard integration and report exports remain future work.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries and future phases.

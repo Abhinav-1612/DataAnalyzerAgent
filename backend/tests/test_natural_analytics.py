@@ -96,6 +96,15 @@ def test_followups_rank_previous_metric_and_limit_to_previously_returned_groups(
     assert comparison["status"] == "completed", comparison
     assert [(row["groups"][0], row["value"]) for row in comparison["results"]] == [("Aster", 25), ("Cedar", 80)]
     assert comparison["plan"]["use_previous_selection"]
+    history = client.get("/api/analytics/history", params={
+        "dataset_id": first["dataset_id"], "conversation_id": conversation, "limit": 2,
+    })
+    assert history.status_code == 200
+    records = history.json()
+    assert [entry["execution_id"] for entry in records] == [comparison["execution_id"], top["execution_id"]]
+    assert records[0]["question"] == "Now compare their rainfall"
+    assert records[0]["status"] == "completed"
+    assert client.get("/api/analytics/history", params={"conversation_id": conversation + 1000}).json() == []
 
 
 def test_metric_ambiguity_and_unsupported_questions(client):

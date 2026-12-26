@@ -45,11 +45,16 @@ def _preview_token(dataset: Dataset, plan: CleaningPlan) -> str:
     return hashlib.sha256(json.dumps(content, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
+def _has_changes(operations: list[dict]) -> bool:
+    return any(op["affected_records"] != 0 or op["before_dtype"] != op["after_dtype"] for op in operations)
+
+
 def preview_cleaning(dataset: Dataset, root: Path, plan: CleaningPlan) -> dict:
     result = _plan_result(dataset, root, plan)
     return {
         "dataset_id": dataset.dataset_id, "base_version": dataset.current_version,
         "preview_token": _preview_token(dataset, plan), "requires_approval": True,
+        "has_changes": _has_changes(result.operations),
         "comparison": result.comparison, "operations": result.operations,
     }
 
@@ -65,7 +70,7 @@ def apply_cleaning(
     base_version = dataset.current_version
     next_version = base_version + 1
     result = _plan_result(dataset, root, plan)
-    if all(op["affected_records"] == 0 and op["before_dtype"] == op["after_dtype"] for op in result.operations):
+    if not _has_changes(result.operations):
         raise CleaningConflict("This plan makes no changes. Review the preview and select a transformation.")
 
     frame = parquet_compatible(result.frame)
