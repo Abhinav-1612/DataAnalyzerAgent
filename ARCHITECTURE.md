@@ -44,7 +44,7 @@
 └── ARCHITECTURE.md
 ```
 
-The project includes a FastAPI backend, SQLite storage, and a React dashboard shell. The backend ingests and profiles datasets and supports deterministic cleaning with approved, versioned transformations. The frontend uses JavaScript and JSX.
+The project includes a FastAPI backend, SQLite storage, and a React dashboard shell. The backend ingests and profiles datasets, supports approved and versioned cleaning, builds semantic profiles, and uses LangGraph to run preparation and analytics workflows. The frontend uses JavaScript and JSX.
 
 ## Backend responsibilities
 
@@ -52,14 +52,14 @@ The project includes a FastAPI backend, SQLite storage, and a React dashboard sh
 - **Ingestion:** Parse CSV/XLSX safely, assign a dataset identifier, preserve the source, and create a normalized analytical copy (Parquet when appropriate).
 - **Metadata and persistence:** Store dataset records, ownership/session metadata, and transformation history with SQLAlchemy. Use SQLite locally and keep database access compatible with PostgreSQL.
 - **Profiling and cleaning:** Compute data types, null counts, duplicates, ranges, and candidate cleaning actions deterministically. Apply explicit, recorded transformations to a derived dataset.
-- **Semantic mapping:** Resolve likely dimensions, measures, dates, and units from column names, types, and bounded samples. LLM suggestions are optional and must be checked against actual columns.
+- **Semantic mapping:** Combine column names, types, cardinality, missingness, bounded samples, and descriptive relationships to propose column roles and useful questions. Store the results by dataset version. Optional provider descriptions are separate annotations and leave deterministic classifications and statistics intact.
 - **Planning and execution:** Convert a question into a constrained Pydantic plan. Validate referenced columns, operations, limits, and chart intent before executing deterministic Pandas/DuckDB operations.
 - **Visualization and reporting:** Return serializable Plotly figure specifications and concise evidence-backed summaries. The critic checks results against execution output before a response is shown.
-- **LLM provider:** Centralize Groq model selection, timeouts, retries, rate-limit handling, and structured output. Read model IDs and credentials from backend environment settings; verify configured models through the provider API when configured.
+- **LLM provider:** A single ChatGroq provider owns model selection, strict schema requests, validation, timeouts, retries, fallback, and usage totals. An explicit health check queries model availability. The optional semantic and cleaning routes send bounded metadata and return advice alongside the deterministic services.
 
 ## Agent and workflow responsibilities
 
-LangGraph owns workflow state, transitions, and bounded retries. Agent roles are logical responsibilities and do not imply a separate model call for each step.
+LangGraph owns workflow transitions and persists JSON-compatible checkpoints in SQLite beside the dataset artifacts. The graph state holds a version reference, bounded summaries, and agent events. Dataset frames and live service clients stay outside the checkpoint.
 
 1. **Supervisor / Orchestrator:** Route the request and track workflow status.
 2. **Data Profiling:** Gather or retrieve deterministic profile metadata.
@@ -70,7 +70,7 @@ LangGraph owns workflow state, transitions, and bounded retries. Agent roles are
 7. **Visualization:** Select chart forms and build Plotly specifications from actual results.
 8. **Critic / Validation:** Check plan execution, result consistency, and evidence for narrative claims.
 
-The workflow should skip optional LLM steps when no key is configured, falling back to deterministic metadata and a clear request for clarification where intent cannot be resolved safely.
+Preparation routes through profiling, cleaning recommendations, human review, optional cleaning, and semantic analysis. Analytics routes through semantic analysis, structured query planning, DuckDB execution, optional Plotly visualization, and independent Pandas checks before release. The optional semantic and explanation calls can degrade gracefully. With no key, analytics can still execute an explicit structured plan.
 
 ## Typical analysis flow
 

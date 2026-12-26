@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.models import Dataset, DatasetVersion
 from app.schemas.cleaning import ApprovedCleaningPlan, CleaningPlan
 from app.services.cleaning import execute_cleaning
-from app.services.dataset_storage import dataset_artifact
+from app.services.dataset_storage import dataset_artifact, read_current_dataframe
 from app.services.ingestion import parquet_compatible
 from app.services.profiling import profile_dataset
 
@@ -24,12 +25,8 @@ class CleaningConflict(ValueError):
     """The plan needs approval or was based on an outdated version."""
 
 
-def read_current(dataset: Dataset, root: Path) -> pd.DataFrame:
-    return pd.read_parquet(dataset_artifact(dataset, root, dataset.storage_path))
-
-
 def _plan_result(dataset: Dataset, root: Path, plan: CleaningPlan):
-    source = read_current(dataset, root)
+    source = read_current_dataframe(dataset, root)
     original = None
     if plan.operations[0].action == "revert_original":
         if dataset.current_version == 1:
@@ -57,7 +54,10 @@ def preview_cleaning(dataset: Dataset, root: Path, plan: CleaningPlan) -> dict:
     }
 
 
-def apply_cleaning(db: Session, dataset: Dataset, root: Path, plan: ApprovedCleaningPlan) -> dict:
+def apply_cleaning(
+    db: Session, dataset: Dataset, root: Path, plan: ApprovedCleaningPlan,
+    *, on_save: Callable[[int], None] | None = None,
+) -> dict:
     if not plan.approved:
         raise CleaningConflict("Explicit approval is required before applying cleaning operations.")
     if plan.preview_token != _preview_token(dataset, plan):
@@ -93,6 +93,8 @@ def apply_cleaning(db: Session, dataset: Dataset, root: Path, plan: ApprovedClea
             dataset_pk=dataset.id, version=next_version, parent_version=base_version, storage_path=reference,
             operations=operations, comparison=result.comparison,
         ))
+        if on_save is not None:
+            on_save(next_version)
         db.commit()
     except Exception:
         db.rollback()

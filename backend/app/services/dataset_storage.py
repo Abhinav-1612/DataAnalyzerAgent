@@ -11,10 +11,11 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pyarrow.parquet as pq
+import pandas as pd
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.models import Dataset, DatasetVersion
+from app.models import Conversation, Dataset, DatasetSemanticProfile, DatasetVersion, WorkflowRun
 from app.services.ingestion import DatasetIngestionError, load_dataset, parquet_compatible
 from app.services.profiling import profile_dataset
 
@@ -114,6 +115,10 @@ def dataset_artifact(dataset: Dataset, storage_root: Path, reference: str) -> Pa
     return path
 
 
+def read_current_dataframe(dataset: Dataset, storage_root: Path) -> pd.DataFrame:
+    return pd.read_parquet(dataset_artifact(dataset, storage_root, dataset.storage_path))
+
+
 def read_preview(dataset: Dataset, storage_root: Path, offset: int, limit: int) -> list[dict[str, Any]]:
     parquet_file = pq.ParquetFile(dataset_artifact(dataset, storage_root, dataset.storage_path))
     remaining_skip = offset
@@ -134,6 +139,9 @@ def read_preview(dataset: Dataset, storage_root: Path, offset: int, limit: int) 
 
 
 def delete_dataset(db: Session, dataset: Dataset, storage_root: Path) -> None:
+    db.execute(delete(WorkflowRun).where(WorkflowRun.dataset_pk == dataset.id))
+    db.query(Conversation).filter_by(dataset_id=dataset.id).update({Conversation.dataset_id: None})
+    db.execute(delete(DatasetSemanticProfile).where(DatasetSemanticProfile.dataset_pk == dataset.id))
     db.execute(delete(DatasetVersion).where(DatasetVersion.dataset_pk == dataset.id))
     db.delete(dataset)
     db.commit()

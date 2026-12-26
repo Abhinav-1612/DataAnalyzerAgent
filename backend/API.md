@@ -251,3 +251,110 @@ The sample starts with four rows and one missing cell. After the plan it has thr
 | `revert_original` | Submit as the only operation. Preview and approve it to save the initial normalized data as a new current version. |
 
 Cleaned Parquet files are stored under the dataset's `versions/` directory. Subsequent dataset preview and profile requests use the current version. Row indices in cleaning previews are zero-based positions from the version being reviewed and stay consistent across operations in the same plan.
+
+## Semantic dataset intelligence
+
+Upload a dataset, copy its ID, and use one of these routes. Each response identifies the dataset version it describes.
+
+| Method and path | Result |
+| --- | --- |
+| `GET /api/datasets/{dataset_id}/semantic-profile` | Returns column interpretations and evidence, supported aggregation candidates, analytical relevance, relationships, and suggested questions. Computes and saves the profile on first access to a version. |
+| `GET /api/datasets/{dataset_id}/suggested-questions` | Returns the questions from the same versioned profile, including the columns and main aggregation for each question when applicable. |
+| `POST /api/datasets/{dataset_id}/semantic-profile/refresh` | Recomputes the profile for the current dataset version without changing the data. Send an empty request body. |
+
+For example, a dataset with a recurring `Country` column and numeric `Rainfall_mm` measurements can produce this suggested question:
+
+```json
+{
+  "question": "Which Country group has the highest average Rainfall_mm?",
+  "kind": "group_comparison",
+  "columns": ["Country", "Rainfall_mm"],
+  "aggregation": "mean"
+}
+```
+
+- `role` is the primary interpretation. `roles` also contains secondary flags such as `potential_target_variable` and `potentially_sensitive_data`. Confidence is a heuristic score from 0 to 1. Use the accompanying evidence to confirm the interpretation.
+- Analytical relevance describes usefulness for summarizing, grouping, or comparing observed data. The service performs no predictive evaluation. An outcome flag reflects a possible analytical role.
+- Pearson correlation uses at least five pairwise complete observations. Bias-corrected Cramér's V uses at least 12 and considers category pairs with at most 20 observed levels per column. Each relationship includes its paired row count. Screening considers up to 10,000 rows and 16 columns per method, and reports coefficients with absolute value at least 0.3. Associations alone cannot establish causation.
+- Questions use available columns and observed overlaps. Numeric and date strings can receive candidate roles based on safe parsing. Clean or confirm these columns before relying on their interpretation.
+- Sensitivity detection uses column names and bounded samples. Flagged columns are excluded from relationship screening and column-specific question suggestions. The profile omits raw sample values, and the semantic service makes no external calls.
+
+The next request after cleaning or restoring a dataset analyzes its new version. Unknown IDs or missing artifacts return `404`. If the current version changes during recomputation, the request returns `409` and can be retried.
+
+## Optional Groq integration
+
+Set `GROQ_API_KEY` in the backend's local `.env` file and restart the backend. `GROQ_MODEL` defaults to `openai/gpt-oss-120b` and `GROQ_FALLBACK_MODEL` to `openai/gpt-oss-20b`. Both models support [Groq strict structured outputs](https://console.groq.com/docs/structured-outputs). Select other models only if they support strict JSON schema on your Groq account.
+
+| Method and path | Result |
+| --- | --- |
+| `GET /api/llm/health` | Reports whether Groq is configured and checks visibility of both configured models using Groq's model listing. |
+| `GET /api/llm/usage` | Returns per-process generation attempts, successful responses, error counts, token usage, and the latest rate-limit headers by task and model. Counts reset on restart. |
+| `POST /api/datasets/{dataset_id}/semantic-profile/interpret` | Adds a separate set of candidate descriptions for up to eight public columns. |
+| `POST /api/datasets/{dataset_id}/cleaning/ai-recommendations` | Prioritizes up to five items from the deterministic cleaning recommendations. Approval and execution still use the cleaning API. |
+
+The POST routes accept an empty body. They return the dataset version, validated advice, provider and model information, token counts, and a `cached` flag. Successful results are reused for 15 minutes per dataset version and process. Cached responses include the original call's token counts, while usage totals count provider attempts only. A dataset with no eligible columns or recommendations returns an empty list without a completion call. Prompts for these routes contain bounded column metadata or issue summaries. They contain no data rows or raw sample values.
+
+The request budget uses `GROQ_MAX_PROMPT_CHARS`, `GROQ_HISTORY_TURNS`, and `GROQ_MAX_OUTPUT_TOKENS`. `GROQ_TEMPERATURE` and `GROQ_TIMEOUT_SECONDS` apply to each model attempt. `GROQ_MAX_RETRIES` and `GROQ_MAX_RETRY_DELAY_SECONDS` limit retries per model. Short rate limits honor `Retry-After` when present. Daily quota exhaustion and delays exceeding the configured cap end the request promptly. Limits come from [Groq account settings and response headers](https://console.groq.com/docs/rate-limits).
+
+With `GROQ_FALLBACK_ENABLED=true`, the provider tries the configured alternate at most once per request after the primary model is unavailable or exhausts its timeout or transient error retry budget. It does not switch models for rate limits, invalid credentials, or invalid structured output. AI routes return a safe error code and message when no result is available. Dataset, preview, profiling, cleaning, and deterministic semantic routes work with an empty key.
+
+### Live smoke test
+
+With a Groq key configured, open FastAPI's local `/docs` page. Call `GET /api/llm/health`, upload `tests/fixtures/sales_demo.csv` through `POST /api/datasets/upload`, and use its ID in `POST /api/datasets/{dataset_id}/semantic-profile/interpret`. A successful response contains the model name and structured descriptions. This consumes a completion on your account. The automated backend suite uses mocked Groq transport and makes no authenticated Groq calls.
+
+## LangGraph workflows
+
+Upload a dataset first. The workflow endpoints use the returned dataset ID.
+
+| Method and path | Result |
+| --- | --- |
+| `POST /api/datasets/{dataset_id}/workflows` | Start a `profile`, `semantic`, `prepare`, or `analyze` workflow. Returns its ID, current state, and agent trace. |
+| `GET /api/datasets/{dataset_id}/workflows/{workflow_id}` | Read the saved workflow, including any pending request and the current results. |
+| `POST /api/datasets/{dataset_id}/workflows/{workflow_id}/resume` | Resume the current interrupt with a human decision. A stale interrupt ID returns `409`. |
+
+### Prepare and approve cleaning
+
+Use `backend/tests/fixtures/sample.csv` to try the two review steps. Start with:
+
+```json
+{"task":"prepare","use_ai":false}
+```
+
+The returned status is `requires_selection` if the dataset has cleaning recommendations. Send the returned `pending.interrupt_id` to the resume route with your selected plan:
+
+```json
+{
+  "action":"select",
+  "interrupt_id":"<selection interrupt ID>",
+  "cleaning_plan":{"operations":[{"action":"remove_duplicates"}]}
+}
+```
+
+The graph returns `requires_approval` with a new interrupt ID and a before and after comparison. Inspect the preview and send `{"action":"approve","interrupt_id":"<approval interrupt ID>"}` to save a new dataset version. Send `reject` with the same ID to continue with the current version. You can also use `skip` at selection or supply a `cleaning_plan` to the initial request to move directly to preview. Row samples are available through the separate cleaning preview API.
+
+The checkpoint file is stored in the dataset's directory, so a paused workflow can resume after a server restart. If the dataset version changes before approval, the workflow reports a conflict and preserves the newer version. A cleaning receipt is saved in the same database transaction as the transformation. This prevents the graph from reapplying cleaning when execution stops after the database commit. Use `{"action":"continue"}` to resume an unfinished checkpoint that is waiting on work rather than a human decision.
+
+### Analyze a question
+
+With Groq configured, start a workflow with a question such as `{"task":"analyze","question":"Which country has the highest average rainfall?"}`. A subsequent question can pass the returned `conversation_id`. The planner sees recent questions and compact plan summaries from that dataset version. You can also supply an explicit plan to run locally without Groq:
+
+```json
+{
+  "task":"analyze",
+  "use_ai":false,
+  "analysis_plan":{
+    "intent":"aggregate",
+    "aggregation":"mean",
+    "measure":"rainfall",
+    "group_by":["country"],
+    "filters":[{"column":"rainfall","operator":"gte","value":"2"}],
+    "order":"descending",
+    "limit":10,
+    "clarification":""
+  }
+}
+```
+
+On the sample CSV, the filter leaves two rows. The verified averages are 1000 for C and 2 for B. The chart uses the same values. The analyst supports allowlisted aggregation, sorting, grouping and typed filters, up to 100 result rows. `true_rate` is a proportion from 0 to 1 over observed boolean values. Set `visualize:false` to skip the chart, or `explain:true` to ask Groq to select highlights from facts after Pandas verifies them. Analytical execution reads only the projected columns and applies `WORKFLOW_MAX_ANALYSIS_ROWS` and `WORKFLOW_QUERY_TIMEOUT_SECONDS`.
+
+The trace records actual agent actions, timestamps, retry counts, sanitized errors, and summary counts. A failed Critic check withholds the result and chart. `needs_clarification` returns a follow-up question and conversation ID. A missing key produces an explicit workflow error for natural-language planning, while deterministic preparation, profiling, and explicit plans remain available.

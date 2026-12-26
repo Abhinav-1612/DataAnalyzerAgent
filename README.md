@@ -6,7 +6,7 @@ InsightForge AI is a data analytics workspace for uploading CSV and Excel files,
 
 - **Frontend:** React 19, JavaScript/JSX, Vite, Tailwind CSS v4, React Router, Axios, Plotly.js, and Lucide React.
 - **Backend:** Python, FastAPI, Pydantic Settings, SQLAlchemy, SQLite, structured JSON logging, Pandas, NumPy, PyArrow/Parquet, and openpyxl.
-- **Planned analytics stack:** DuckDB, Groq, and LangGraph will be introduced in later phases.
+- **AI and analytics:** Groq through ChatGroq, LangGraph with SQLite checkpoints, DuckDB for allowlisted queries, and Pandas for independent verification.
 
 ## Directory structure
 
@@ -63,7 +63,7 @@ Copy-Item .env.example .env
 
 On macOS or Linux, activate with `source .venv/bin/activate` and copy settings with `cp .env.example .env`.
 
-`backend/.env.example` contains only safe defaults. Add a Groq key to your local `backend/.env` when a later phase enables LLM features. The key is read by the backend and is never placed in the frontend environment.
+`backend/.env.example` contains only safe defaults. Set `GROQ_API_KEY` in your local `backend/.env` to enable optional AI features. Keep the key out of the frontend environment. Both model IDs, timeouts, fallback and output limits are configurable in the backend.
 
 ### Frontend
 
@@ -122,4 +122,10 @@ python -m pytest
 
 The backend also supports deterministic cleaning recommendations, previews, approved transformations, and version history. An approved restore creates a new version using the initial dataset, and the uploaded source file stays intact. Use the [cleaning API walkthrough](backend/API.md#dataset-cleaning) to try the workflow.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries and future phases. Semantic column interpretation, analytical question execution, agent workflows, charts, and reports remain future work.
+The semantic API identifies candidate dimensions, measures, dates, identifiers and other roles. It also reports descriptive relationships and suggests questions supported by the current dataset version. The API works without a Groq key. See the [semantic API walkthrough](backend/API.md#semantic-dataset-intelligence).
+
+With Groq configured, you can request optional semantic descriptions or have the model prioritize existing cleaning recommendations. The provider also exposes reusable structured tasks for planning, clarification, and explanations of verified results. See the [Groq setup and live smoke test](backend/API.md#optional-groq-integration).
+
+LangGraph now runs dataset preparation and conversational analytics. Preparation pauses for a cleaning decision and saves its checkpoint. Analytics can use a Groq-generated plan or a caller-supplied plan, and returns verified values with a Plotly-compatible chart when the result supports one. See the [workflow API walkthrough](backend/API.md#langgraph-workflows).
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries and future phases. The dashboard integration and report exports remain future work.
