@@ -2,12 +2,11 @@
 
 from pathlib import Path
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.api.datasets import _get_or_404, get_storage_root
+from app.api.datasets import OwnedDataset, get_storage_root
 from app.database.session import get_db
 from app.schemas.cleaning import ApprovedCleaningPlan, CleaningPlan
 from app.services.cleaning import CleaningError, recommend_cleaning
@@ -22,8 +21,7 @@ Storage = Annotated[Path, Depends(get_storage_root)]
 
 
 @router.get("/recommendations")
-def recommendations(dataset_id: UUID, db: Database, root: Storage, limit: Annotated[int, Query(ge=1, le=50)] = 10):
-    dataset = _get_or_404(db, dataset_id)
+def recommendations(dataset: OwnedDataset, root: Storage, limit: Annotated[int, Query(ge=1, le=50)] = 10):
     try:
         report = recommend_cleaning(read_current_dataframe(dataset, root), limit)
     except DatasetNotFoundError as error:
@@ -32,8 +30,7 @@ def recommendations(dataset_id: UUID, db: Database, root: Storage, limit: Annota
 
 
 @router.post("/preview")
-def preview(dataset_id: UUID, plan: CleaningPlan, db: Database, root: Storage):
-    dataset = _get_or_404(db, dataset_id)
+def preview(dataset: OwnedDataset, plan: CleaningPlan, root: Storage):
     try:
         return preview_cleaning(dataset, root, plan)
     except CleaningError as error:
@@ -43,8 +40,7 @@ def preview(dataset_id: UUID, plan: CleaningPlan, db: Database, root: Storage):
 
 
 @router.post("/apply", status_code=201)
-def apply(dataset_id: UUID, plan: ApprovedCleaningPlan, db: Database, root: Storage):
-    dataset = _get_or_404(db, dataset_id)
+def apply(dataset: OwnedDataset, plan: ApprovedCleaningPlan, db: Database, root: Storage):
     try:
         return apply_cleaning(db, dataset, root, plan)
     except CleaningError as error:
@@ -56,5 +52,5 @@ def apply(dataset_id: UUID, plan: ApprovedCleaningPlan, db: Database, root: Stor
 
 
 @router.get("/history")
-def history(dataset_id: UUID, db: Database):
-    return cleaning_history(db, _get_or_404(db, dataset_id))
+def history(dataset: OwnedDataset, db: Database):
+    return cleaning_history(db, dataset)

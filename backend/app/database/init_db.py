@@ -1,4 +1,4 @@
-"""Create database tables and apply small additive Phase 1 schema upgrades."""
+"""Create tables and apply additive upgrades to existing installations."""
 
 from uuid import uuid4
 
@@ -15,7 +15,7 @@ def initialize_database() -> None:
 
 
 def _upgrade_legacy_datasets_table() -> None:
-    """Add Phase 2 metadata to existing Phase 1 SQLite databases."""
+    """Add metadata and ownership without assigning existing private datasets."""
     if "datasets" not in inspect(engine).get_table_names():
         return
 
@@ -31,6 +31,7 @@ def _upgrade_legacy_datasets_table() -> None:
         "original_column_names": "JSON",
         "normalized_column_names": "JSON",
         "profile_json": "JSON",
+        "owner_id": "INTEGER REFERENCES users(id)",
     }
     with engine.begin() as connection:
         for column_name, definition in additions.items():
@@ -45,3 +46,4 @@ def _upgrade_legacy_datasets_table() -> None:
         connection.execute(
             text("CREATE UNIQUE INDEX IF NOT EXISTS ix_datasets_dataset_id_unique ON datasets (dataset_id)")
         )
+        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_datasets_owner_created ON datasets (owner_id, created_at)"))

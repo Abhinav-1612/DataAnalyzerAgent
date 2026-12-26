@@ -183,7 +183,7 @@ def _invoke_initial(graph, dataset: Dataset, db: Session, root: Path, ai: AITask
         state["analysis_plan"] = request.analysis_plan.model_dump(mode="json")
     config = _config(run.id)
     with tracing_context(enabled=False):
-        graph.invoke(state, config, context=WorkflowContext(db, root, ai), durability="sync")
+        graph.invoke(state, config, context=WorkflowContext(db, root, ai, dataset.owner_id), durability="sync")
     return _snapshot(graph, run, dataset)
 
 
@@ -210,7 +210,7 @@ def run_analytics_job(dataset: Dataset, db: Session, root: Path, ai: AITasks, wo
             return
         if checkpoint.next:
             with tracing_context(enabled=False):
-                graph.invoke(None, _config(run.id), context=WorkflowContext(db, root, ai), durability="sync")
+                graph.invoke(None, _config(run.id), context=WorkflowContext(db, root, ai, dataset.owner_id), durability="sync")
         elif not checkpoint.values:
             _invoke_initial(graph, dataset, db, root, ai, WorkflowRequest.model_validate(job.request), run)
 
@@ -239,5 +239,5 @@ def resume_workflow(
         else:
             raise WorkflowConflict("This workflow has no matching pending step to resume.")
         with tracing_context(enabled=False):
-            graph.invoke(command, config, context=WorkflowContext(db, root, ai), durability="sync")
+            graph.invoke(command, config, context=WorkflowContext(db, root, ai, dataset.owner_id), durability="sync")
         return _snapshot(graph, run, dataset)

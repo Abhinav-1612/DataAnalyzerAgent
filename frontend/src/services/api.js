@@ -1,14 +1,31 @@
 import axios from 'axios'
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api',
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 15000,
+  withCredentials: true,
+})
+
+api.interceptors.response.use((response) => response, (error) => {
+  if (error.response?.status === 401 && !error.config?.url?.startsWith('/auth/')) {
+    window.dispatchEvent(new Event('insightforge:session-expired'))
+  }
+  return Promise.reject(error)
 })
 
 const data = async (request) => (await request).data
 const dataset = (id) => `/datasets/${encodeURIComponent(id)}`
 
 export const getHealth = (signal) => data(api.get('/health', { signal }))
+export const getAccount = (signal) => data(api.get('/auth/me', { signal })).catch((error) => {
+  if (error.response?.status === 401) return null
+  throw error
+})
+export const login = (credentials) => data(api.post('/auth/login', credentials))
+export const register = (credentials) => data(api.post('/auth/register', credentials))
+export const logout = () => data(api.post('/auth/logout')).catch((error) => {
+  if (error.response?.status !== 401) throw error
+})
 export const getProvider = (signal) => data(api.get('/llm/health', { signal }))
 export const getDatasets = (signal) => data(api.get('/datasets', { signal }))
 export const getDataset = (id, signal) => data(api.get(dataset(id), { signal }))
@@ -26,7 +43,7 @@ export const applyCleaning = (id, plan) => data(api.post(`${dataset(id)}/cleanin
 export const startAnalysis = (id, body, signal) => data(api.post(`${dataset(id)}/analytics`, body, { signal }))
 export const getAnalysis = (id, execution, signal) => data(api.get(`${dataset(id)}/analytics/${execution}`, { signal }))
 export const resumeAnalysis = (id, execution, signal) => data(api.post(`${dataset(id)}/analytics/${execution}/resume`, undefined, { signal }))
-export const getTrace = (id, execution, signal) => data(api.get(`${dataset(id)}/workflows/${execution}`, { signal }))
+export const getTrace = (id, execution, signal) => data(api.get(`${dataset(id)}/workflows/${execution}/activity`, { signal }))
 export const getHistory = (params, signal) => data(api.get('/analytics/history', { params, signal }))
 
 export function uploadDataset(file, onProgress, signal) {

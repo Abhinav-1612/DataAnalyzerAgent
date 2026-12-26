@@ -16,11 +16,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models import AnalyticsJob, Conversation, Dataset, DatasetSemanticProfile, DatasetVersion, WorkflowRun
-from app.services.ingestion import DatasetIngestionError, load_dataset, parquet_compatible
+from app.services.ingestion import DatasetIngestionError, SUPPORTED_EXTENSIONS, load_dataset, parquet_compatible
 from app.services.profiling import profile_dataset
 
 logger = logging.getLogger(__name__)
-SUPPORTED_EXTENSIONS = {".csv", ".xlsx"}
 
 
 class DatasetNotFoundError(LookupError):
@@ -30,7 +29,7 @@ class DatasetNotFoundError(LookupError):
 def sanitize_filename(filename: str) -> str:
     normalized = filename.replace("\\", "/")
     basename = PurePosixPath(normalized).name
-    basename = re.sub(r"[\x00-\x1f\x7f]", "", basename).strip(" .")
+    basename = re.sub(r'[\x00-\x1f\x7f<>:"|?*]', "_", basename).strip(" .")
     if not basename or basename in {".", ".."}:
         return "upload"
     if len(basename) > 240:
@@ -45,6 +44,8 @@ def create_dataset(
     file_size_bytes: int,
     storage_root: Path,
     db: Session,
+    *,
+    owner_id: int,
 ) -> Dataset:
     safe_name = sanitize_filename(original_filename)
     extension = Path(safe_name).suffix.lower()
@@ -58,7 +59,7 @@ def create_dataset(
     dataset_id = str(uuid.uuid4())
     datasets_root = (storage_root / "datasets").resolve()
     dataset_dir = (datasets_root / dataset_id).resolve()
-    if datasets_root not in dataset_dir.parents:
+    if datasets_root.parent != storage_root.resolve() or dataset_dir != datasets_root / dataset_id:
         raise RuntimeError("Generated dataset storage path escaped the configured storage directory.")
 
     original_dir = dataset_dir / "original"
@@ -73,6 +74,7 @@ def create_dataset(
 
         dataset = Dataset(
             dataset_id=dataset_id,
+            owner_id=owner_id,
             name=Path(safe_name).stem[:255] or "Untitled dataset",
             original_filename=safe_name,
             storage_path=str(normalized_path.relative_to(storage_root.resolve())),
@@ -96,15 +98,18 @@ def create_dataset(
     return dataset
 
 
-def get_dataset(db: Session, dataset_id: str) -> Dataset:
-    dataset = db.scalar(select(Dataset).where(Dataset.dataset_id == dataset_id))
+def get_dataset(db: Session, dataset_id: str, owner_id: int) -> Dataset:
+    if owner_id is None:
+        raise DatasetNotFoundError(dataset_id)
+    dataset = db.scalar(select(Dataset).where(Dataset.dataset_id == dataset_id, Dataset.owner_id == owner_id))
     if dataset is None:
         raise DatasetNotFoundError(dataset_id)
     return dataset
 
 
-def list_datasets(db: Session) -> list[Dataset]:
-    return list(db.scalars(select(Dataset).order_by(Dataset.created_at.desc(), Dataset.id.desc())).all())
+def list_datasets(db: Session, owner_id: int, offset: int, limit: int) -> list[Dataset]:
+    return list(db.scalars(select(Dataset).where(Dataset.owner_id == owner_id)
+                          .order_by(Dataset.created_at.desc(), Dataset.id.desc()).offset(offset).limit(limit)))
 
 
 def dataset_artifact(dataset: Dataset, storage_root: Path, reference: str) -> Path:
@@ -148,9 +153,9 @@ def delete_dataset(db: Session, dataset: Dataset, storage_root: Path) -> None:
     db.execute(delete(DatasetVersion).where(DatasetVersion.dataset_pk == dataset.id))
     db.delete(dataset)
     db.commit()
-    dataset_dir = (storage_root.resolve() / "datasets" / dataset.dataset_id).resolve()
-    datasets_root = (storage_root.resolve() / "datasets").resolve()
-    if datasets_root in dataset_dir.parents:
+    datasets_root = storage_root.resolve() / "datasets"
+    dataset_dir = datasets_root / dataset.dataset_id
+    if dataset_dir.resolve() == dataset_dir:
         try:
             shutil.rmtree(dataset_dir)
         except OSError:

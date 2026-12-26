@@ -2,6 +2,8 @@ import { Suspense, lazy } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { LoadingSkeleton } from './components/UI'
 import { WorkspaceProvider } from './context/WorkspaceContext'
+import SessionProvider, { RequireAccount } from './context/SessionProvider'
+import AuthPage from './pages/AuthPage'
 import AppLayout from './layouts/AppLayout'
 import DashboardPage from './pages/DashboardPage'
 import DatasetPage from './pages/DatasetPage'
@@ -15,9 +17,12 @@ const ReportPage = lazy(() => import('./pages/ReportPage'))
 
 function App() {
   return (
-    <BrowserRouter><WorkspaceProvider><Suspense fallback={<LoadingSkeleton label="Loading workspace" />}>
+    <BrowserRouter><SessionProvider><Suspense fallback={<LoadingSkeleton label="Loading workspace" />}>
       <Routes>
-        <Route element={<AppLayout />}>
+        <Route path="login" element={<AuthPage key="login" />} />
+        <Route path="register" element={<AuthPage registration key="register" />} />
+        <Route element={<RequireAccount />}>
+          <Route element={<WorkspaceProvider><AppLayout /></WorkspaceProvider>}>
           <Route index element={<DashboardPage />} />
           <Route path="dashboard" element={<Navigate to="/" replace />} />
           <Route path="datasets" element={<DatasetsPage />} />
@@ -28,9 +33,10 @@ function App() {
           <Route path="reports/:id/:execution" element={<ReportPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<NotFoundPage />} />
+          </Route>
         </Route>
       </Routes>
-    </Suspense></WorkspaceProvider></BrowserRouter>
+    </Suspense></SessionProvider></BrowserRouter>
   )
 }
 

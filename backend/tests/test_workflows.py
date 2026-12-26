@@ -8,7 +8,7 @@ from app.config import Settings
 from app.core.llm.groq_provider import GroqProvider
 from app.main import app
 from app.services.ai_tasks import AITasks
-from tests.test_datasets_api import FIXTURES, client
+from tests.test_datasets_api import FIXTURES
 from tests.test_groq_provider import completion
 
 

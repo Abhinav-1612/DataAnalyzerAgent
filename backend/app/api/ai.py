@@ -3,13 +3,14 @@
 from math import ceil
 from pathlib import Path
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 import pandas as pd
 from sqlalchemy.orm import Session
 
-from app.api.datasets import _get_or_404, get_storage_root
+from app.api.auth import CurrentUser
+from app.api.datasets import OwnedDataset, get_storage_root
+from app.config import settings
 from app.core.llm.exceptions import LLMError
 from app.core.llm.factory import get_llm_provider
 from app.core.llm.schemas import LLMProvider, ProviderHealth, UsageRecord
@@ -37,18 +38,19 @@ def _http_error(error: LLMError) -> HTTPException:
 
 
 @router.get("/llm/health", response_model=ProviderHealth)
-def provider_health(provider: Provider) -> ProviderHealth:
+def provider_health(provider: Provider, _: CurrentUser) -> ProviderHealth:
     return provider.health()
 
 
 @router.get("/llm/usage", response_model=list[UsageRecord])
-def provider_usage(provider: Provider) -> list[UsageRecord]:
+def provider_usage(provider: Provider, _: CurrentUser) -> list[UsageRecord]:
+    if not settings.expose_shared_provider_usage:
+        raise HTTPException(404, "Shared provider usage is disabled.")
     return provider.usage()
 
 
 @router.post("/datasets/{dataset_id}/semantic-profile/interpret", response_model=DatasetAIResponse[SemanticDescriptionItem])
-def interpret(dataset_id: UUID, db: Database, root: Storage, tasks: Tasks) -> DatasetAIResponse[SemanticDescriptionItem]:
-    dataset = _get_or_404(db, dataset_id)
+def interpret(dataset: OwnedDataset, db: Database, root: Storage, tasks: Tasks) -> DatasetAIResponse[SemanticDescriptionItem]:
     try:
         profile = get_semantic_profile(db, dataset, root)
         db.rollback()
@@ -62,8 +64,7 @@ def interpret(dataset_id: UUID, db: Database, root: Storage, tasks: Tasks) -> Da
 
 
 @router.post("/datasets/{dataset_id}/cleaning/ai-recommendations", response_model=DatasetAIResponse[AICleaningRecommendation])
-def ai_cleaning(dataset_id: UUID, db: Database, root: Storage, tasks: Tasks) -> DatasetAIResponse[AICleaningRecommendation]:
-    dataset = _get_or_404(db, dataset_id)
+def ai_cleaning(dataset: OwnedDataset, db: Database, root: Storage, tasks: Tasks) -> DatasetAIResponse[AICleaningRecommendation]:
     try:
         artifact = dataset_artifact(dataset, root, dataset.storage_path)
         profile = get_semantic_profile(db, dataset, root)

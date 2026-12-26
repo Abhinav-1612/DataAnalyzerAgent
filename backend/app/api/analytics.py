@@ -10,7 +10,8 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.datasets import _get_or_404, get_storage_root
+from app.api.auth import CurrentUser
+from app.api.datasets import OwnedDataset, get_storage_root
 from app.database.session import get_db
 from app.models import AnalyticsJob, Dataset, WorkflowRun
 from app.schemas.analytics import AnalyticsRequest, AnalyticsResponse
@@ -30,13 +31,13 @@ Tasks = Annotated[AITasks, Depends(get_ai_tasks)]
 
 @history_router.get("/history")
 def history(
-    db: Database, root: Storage, dataset_id: UUID | None = None,
+    db: Database, root: Storage, user: CurrentUser, dataset_id: UUID | None = None,
     conversation_id: Annotated[int | None, Query(gt=0)] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> list[dict]:
     query = select(WorkflowRun, Dataset, AnalyticsJob).join(Dataset, Dataset.id == WorkflowRun.dataset_pk).outerjoin(
         AnalyticsJob, AnalyticsJob.workflow_id == WorkflowRun.id,
-    ).where(WorkflowRun.task == "analytics")
+    ).where(WorkflowRun.task == "analytics", Dataset.owner_id == user.id)
     if dataset_id is not None:
         query = query.where(Dataset.dataset_id == str(dataset_id))
     if conversation_id is not None:
@@ -120,10 +121,9 @@ def _read(dataset: Dataset, db: Session, root: Path, run: WorkflowRun) -> Analyt
 
 @router.post("", response_model=AnalyticsResponse, responses={202: {"description": "Background analysis accepted"}})
 def ask(
-    dataset_id: UUID, request: AnalyticsRequest, response: Response, background: BackgroundTasks,
+    dataset: OwnedDataset, request: AnalyticsRequest, response: Response, background: BackgroundTasks,
     db: Database, root: Storage, ai: Tasks,
 ) -> AnalyticsResponse:
-    dataset = _get_or_404(db, dataset_id)
     spec = WorkflowRequest(
         task="analytics", question=request.question, conversation_id=request.conversation_id, use_ai=request.use_ai,
         preferred_visualization=request.visualization, explain=request.review_interpretation and request.use_ai,
@@ -144,8 +144,7 @@ def ask(
 
 
 @router.get("/{execution_id}", response_model=AnalyticsResponse)
-def status(dataset_id: UUID, execution_id: UUID, db: Database, root: Storage) -> AnalyticsResponse:
-    dataset = _get_or_404(db, dataset_id)
+def status(dataset: OwnedDataset, execution_id: UUID, db: Database, root: Storage) -> AnalyticsResponse:
     try:
         return _read(dataset, db, root, _get_run(db, dataset, execution_id))
     except WorkflowNotFound as error:
@@ -154,10 +153,9 @@ def status(dataset_id: UUID, execution_id: UUID, db: Database, root: Storage) ->
 
 @router.post("/{execution_id}/resume", response_model=AnalyticsResponse, status_code=202)
 def resume(
-    dataset_id: UUID, execution_id: UUID, response: Response, background: BackgroundTasks,
+    dataset: OwnedDataset, execution_id: UUID, response: Response, background: BackgroundTasks,
     db: Database, root: Storage, ai: Tasks,
 ) -> AnalyticsResponse:
-    dataset = _get_or_404(db, dataset_id)
     run = _get_run(db, dataset, execution_id)
     job = db.get(AnalyticsJob, run.id)
     if job is None:

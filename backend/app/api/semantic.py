@@ -2,13 +2,13 @@
 
 from pathlib import Path
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.api.datasets import _get_or_404, get_storage_root
+from app.api.datasets import OwnedDataset, get_storage_root
 from app.database.session import get_db
+from app.models import Dataset
 from app.schemas.semantic import SemanticProfile, SuggestedQuestionsResponse
 from app.services.dataset_storage import DatasetNotFoundError
 from app.services.semantic_storage import SemanticVersionChanged, get_semantic_profile
@@ -18,8 +18,7 @@ Database = Annotated[Session, Depends(get_db)]
 Storage = Annotated[Path, Depends(get_storage_root)]
 
 
-def _read_profile(dataset_id: UUID, db: Session, root: Path, *, refresh: bool = False) -> SemanticProfile:
-    dataset = _get_or_404(db, dataset_id)
+def _read_profile(dataset: Dataset, db: Session, root: Path, *, refresh: bool = False) -> SemanticProfile:
     try:
         return get_semantic_profile(db, dataset, root, refresh=refresh)
     except DatasetNotFoundError as error:
@@ -29,13 +28,13 @@ def _read_profile(dataset_id: UUID, db: Session, root: Path, *, refresh: bool = 
 
 
 @router.get("/semantic-profile", response_model=SemanticProfile)
-def semantic_profile(dataset_id: UUID, db: Database, root: Storage) -> SemanticProfile:
-    return _read_profile(dataset_id, db, root)
+def semantic_profile(dataset: OwnedDataset, db: Database, root: Storage) -> SemanticProfile:
+    return _read_profile(dataset, db, root)
 
 
 @router.get("/suggested-questions", response_model=SuggestedQuestionsResponse)
-def suggested_questions(dataset_id: UUID, db: Database, root: Storage) -> SuggestedQuestionsResponse:
-    profile = _read_profile(dataset_id, db, root)
+def suggested_questions(dataset: OwnedDataset, db: Database, root: Storage) -> SuggestedQuestionsResponse:
+    profile = _read_profile(dataset, db, root)
     return SuggestedQuestionsResponse(
         dataset_id=profile.dataset_id, dataset_version=profile.dataset_version,
         suggested_questions=profile.suggested_questions,
@@ -43,5 +42,5 @@ def suggested_questions(dataset_id: UUID, db: Database, root: Storage) -> Sugges
 
 
 @router.post("/semantic-profile/refresh", response_model=SemanticProfile)
-def refresh_semantic_profile(dataset_id: UUID, db: Database, root: Storage) -> SemanticProfile:
-    return _read_profile(dataset_id, db, root, refresh=True)
+def refresh_semantic_profile(dataset: OwnedDataset, db: Database, root: Storage) -> SemanticProfile:
+    return _read_profile(dataset, db, root, refresh=True)

@@ -2,8 +2,13 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
-// https://vite.dev/config/
+const proxy = {
+  '/api': {
+    target: process.env.INSIGHTFORGE_DEV_API_TARGET || 'http://localhost:8000',
+  },
+}
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  server: { host: '0.0.0.0' },
+  server: { host: 'localhost', proxy },
+  preview: { proxy },
 })

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Generator
 from pathlib import Path
 
 import pandas as pd
@@ -8,43 +7,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from app.database.base import Base
-from app.database.session import get_db
 from app.main import app
 from app.models import Dataset
-from app.api.datasets import get_storage_root, get_upload_limit
+from app.api.datasets import get_upload_limit
 
 FIXTURES = Path(__file__).parent / "fixtures"
-
-
-@pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient, None, None]:
-    database_engine = create_engine(
-        f"sqlite:///{tmp_path / 'test.db'}",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(database_engine)
-    test_session = sessionmaker(bind=database_engine, autoflush=False, autocommit=False)
-    storage_root = tmp_path / "storage"
-
-    def override_db():
-        session = test_session()
-        try:
-            yield session
-        finally:
-            session.close()
-
-    monkeypatch.setattr("app.main.initialize_database", lambda: None)
-    app.dependency_overrides[get_db] = override_db
-    app.dependency_overrides[get_storage_root] = lambda: storage_root
-    app.dependency_overrides[get_upload_limit] = lambda: 50 * 1024 * 1024
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
-    database_engine.dispose()
 
 
 def test_csv_upload_retrieval_profile_preview_and_delete(client: TestClient, tmp_path: Path) -> None:

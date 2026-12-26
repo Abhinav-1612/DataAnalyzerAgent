@@ -35,7 +35,7 @@ def _prepared(state: WorkflowState, context: WorkflowContext) -> tools.PreparedA
     cached = context.analysis_cache.get(key)
     if cached is not None:
         return cached
-    dataset = get_dataset(context.db, state["dataset_id"])
+    dataset = get_dataset(context.db, state["dataset_id"], context.owner_id)
     path = dataset_artifact(dataset, context.storage_root, state["cleaned_dataset_path"])
     profile = SemanticProfile.model_validate(state["semantic_metadata"])
     plan = AnalyticalPlan.model_validate(state["analytical_plan"])

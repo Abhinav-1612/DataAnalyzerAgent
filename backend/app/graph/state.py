@@ -58,4 +58,5 @@ class WorkflowContext:
     db: Session
     storage_root: Path
     ai: AITasks
+    owner_id: int
     analysis_cache: dict = field(default_factory=dict)

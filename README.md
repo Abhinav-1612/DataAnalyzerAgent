@@ -1,57 +1,43 @@
 # InsightForge AI
 
-InsightForge AI is a data analytics workspace for uploading CSV and Excel files, profiling and cleaning data, asking questions in natural language, and producing validated analyses and visualizations. The backend now supports CSV/XLSX ingestion, preserves uploaded source files, stores normalized Parquet data, and returns deterministic dataset profiles.
+InsightForge AI is a private analytics workspace for CSV and Excel data. Profile a dataset, approve versioned cleaning changes, and ask questions in plain English. The application executes bounded analytical plans, verifies calculations independently, and returns results with metric definitions, interactive charts, and an agent activity trace.
 
-## Tech stack
+![InsightForge dashboard with an uploaded climate dataset](docs/screenshots/dashboard.jpg)
 
-- **Frontend:** React 19, JavaScript/JSX, Vite, Tailwind CSS v4, React Router, Axios, Plotly.js, and Lucide React.
-- **Backend:** Python, FastAPI, Pydantic Settings, SQLAlchemy, SQLite, structured JSON logging, Pandas, NumPy, PyArrow/Parquet, and openpyxl.
-- **AI and analytics:** Groq through ChatGroq, LangGraph with SQLite checkpoints, DuckDB for allowlisted queries, and Pandas for independent verification.
+![Verified rainfall comparison with a Plotly chart and agent activity](docs/screenshots/analysis.jpg)
 
-## Directory structure
+## Features
 
-```text
-.
-├── backend/
-│   ├── app/
-│   │   ├── agents/          # specialized workflow agents
-│   │   ├── api/             # health and dataset API routes
-│   │   ├── core/            # shared infrastructure helpers
-│   │   ├── database/        # engine, session, and initialization
-│   │   ├── graph/           # LangGraph orchestration and activity
-│   │   ├── models/          # Dataset and Conversation SQLAlchemy models
-│   │   ├── schemas/         # Pydantic API schemas
-│   │   ├── services/        # ingestion, storage, and profiling
-│   │   ├── tools/           # deterministic analysis tools
-│   │   ├── utils/           # structured logging
-│   │   └── main.py          # FastAPI app and lifespan
-│   ├── storage/             # local uploads/artifacts
-│   ├── tests/               # API tests and CSV/XLSX fixtures
-│   ├── API.md               # dataset endpoint reference and sample responses
-│   ├── config.py
-│   ├── requirements.txt
-│   └── .env.example
-└── frontend/
-    ├── public/
-    ├── src/
-    │   ├── assets/ components/ context/ hooks/ charts/ layouts/
-    │   ├── pages/ services/ styles/ utils/
-    │   ├── App.jsx
-    │   └── main.jsx
-    ├── .env.example
-    └── package.json
+- Account registration and sign-in with private datasets, conversations, and analysis history.
+- CSV and XLSX upload, dataset previews, detailed profiles, and candidate column meanings.
+- Cleaning previews, explicit approval, version history, and restoration of original data.
+- Natural-language analytics, validated results, and follow-ups that refer to previously selected groups.
+- Responsive light and dark workspace, interactive charts, and CSV, JSON, and chart-image downloads.
+
+## Stack and architecture
+
+React, Vite, JavaScript and JSX, Tailwind CSS, React Router, Axios, and Plotly power the frontend. FastAPI, SQLAlchemy, Pandas, DuckDB, and PyArrow run the backend. SQLite is the local metadata default. Docker Compose uses PostgreSQL for accounts, dataset metadata, and job records. Parquet data and per-dataset LangGraph SQLite checkpoints live on a persistent volume.
+
+```mermaid
+flowchart LR
+    React["React workspace"] --> API["FastAPI and authorization"]
+    API --> Metadata["SQLite or PostgreSQL"]
+    API --> Supervisor["LangGraph supervisor"]
+    Supervisor --> Prep["Profiling, cleaning approval and semantic analysis"]
+    Supervisor --> Planner["Local planner or optional Groq"]
+    Planner --> Compute["Allowlisted DuckDB and Pandas operations"]
+    Compute --> Chart["Plotly chart builder"]
+    Chart --> Critic["Independent validation"]
+    Critic --> API
+    Prep --> Storage["Original files, Parquet versions and checkpoints"]
+    Compute --> Storage
 ```
 
-## Requirements
+The supervisor dispatches the specialized agents needed for each task. Dataset preparation can pause at a cleaning approval checkpoint. Analytics runs through planning, execution, visualization, and validation before releasing a result. [Architecture details](ARCHITECTURE.md)
 
-- Python 3.10 or newer
-- Node.js 20.19 or newer and npm
+## Local setup
 
-## Environment setup
-
-### Backend
-
-From the repository root, create and activate a virtual environment, install dependencies, and copy the example settings:
+Install Python 3.10 or newer and Node.js 22.12 or newer. From the repository root, start the backend in one terminal.
 
 ```powershell
 cd backend
@@ -59,88 +45,71 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 Copy-Item .env.example .env
-```
-
-On macOS or Linux, activate with `source .venv/bin/activate` and copy settings with `cp .env.example .env`.
-
-`backend/.env.example` contains only safe defaults. Set `GROQ_API_KEY` in your local `backend/.env` to enable optional AI features. Keep the key out of the frontend environment. Both model IDs, timeouts, fallback and output limits are configurable in the backend.
-
-### Frontend
-
-In a second terminal:
-
-```powershell
-cd frontend
-npm install
-Copy-Item .env.example .env.local
-```
-
-Set `VITE_API_BASE_URL` in `frontend/.env.local` if the API is hosted somewhere other than `http://localhost:8000/api`. Vite variables are public to browser code; never put secrets in this file.
-
-## Start the applications
-
-Run the backend from the `backend` directory so its local `.env` and SQLite file are found there:
-
-```powershell
 python -m uvicorn app.main:app --reload
 ```
 
-Run the frontend from the `frontend` directory:
+On macOS or Linux, activate with `source .venv/bin/activate` and use `cp .env.example .env`.
 
-```powershell
+In another terminal:
+
+```sh
+cd frontend
+npm ci
 npm run dev
 ```
 
-Open the Vite URL printed in the terminal (normally `http://localhost:5173`). FastAPI documentation is at `http://localhost:8000/docs`.
+Open **http://localhost:5173** and register. Vite proxies `/api` to FastAPI on port 8000. For a separate API origin, configure `VITE_API_BASE_URL` and add the frontend origin to `FRONTEND_ORIGIN` on the backend. Browser cookie authentication requires the frontend and API to be on the same site. Set a stable `AUTH_JWT_SECRET` to keep local sessions valid across backend restarts.
 
-## Browser workflow
+### Optional Groq configuration
 
-1. On the Dashboard, upload a CSV or Excel file. The dataset opens with its profile and six inspection tabs.
-2. In **Cleaning**, select a recommendation, preview the before/after changes, and choose **Approve and apply**. Version history records the new version.
-3. Select **Analyze dataset** and send a question. The response shows the metric definition, calculated values, validation status, and a Plotly chart when the result supports one. Expand **Agent activity** to inspect the backend workflow.
-4. Ask a follow-up in the same conversation. Open **Reports** to download CSV or JSON, or print a completed analysis. The Plotly toolbar can download the chart as an image.
+Set `GROQ_API_KEY` in `backend/.env` to enable optional AI-assisted planning or semantic interpretation. The defaults are `openai/gpt-oss-120b` and `openai/gpt-oss-20b`. Supported analytical questions, profiling, and cleaning work with the key unset. The backend controls token limits, retries, and fallback. [Groq configuration and provider behavior](backend/API.md#optional-groq-integration)
 
-For a sample, upload `backend/tests/fixtures/analytics_climate.csv` and ask “Show the top 2 countries by average rainfall,” then “Now compare their rainfall.” The built-in planner supports these questions without a Groq key. For other phrasing, enable AI-assisted planning in **Settings** and configure Groq on the backend.
+## Portfolio walkthrough
 
-Run the frontend checks from `frontend` with `npm run lint` and `npm run build`. To test the production bundle locally with the default backend CORS setting, run `npm run preview -- --port 5173 --strictPort` after stopping the Vite development server. For other frontend origins, set `FRONTEND_ORIGIN` on the backend.
+1. Register and upload `backend/tests/fixtures/analytics_climate.csv` from the dashboard.
+2. Explore the profile, Data Preview, Data Quality, and Semantic Insights.
+3. In **Cleaning**, select median imputation for `Sensor_Reading`. Preview and approve the change to create a new version.
+4. Open **Analyze dataset** and ask “Show the top 2 countries by average rainfall.” Inspect the table, chart, and agent activity.
+5. Ask “Now compare their rainfall” in the same conversation. Open **Analysis history** or **Reports** to revisit the result.
 
-## Health endpoint
+Other questions include “Is rainfall correlated with crop yield?”, “Which columns have the highest missing-value percentage?”, and “What is the yearly drought rate trend?”
 
-`GET http://localhost:8000/api/health` returns:
+## API and testing
 
-```json
-{
-  "status": "healthy",
-  "application": "InsightForge AI"
-}
+FastAPI serves interactive documentation at **http://localhost:8000/docs**. The liveness route is `GET /api/health`. The readiness route is `GET /api/ready`. API clients can register or log in with `?transport=bearer` and send the returned JWT as `Authorization: Bearer <token>`. The browser uses an HttpOnly cookie. [API endpoints and examples](backend/API.md)
+
+```sh
+# From backend
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+python -m tests.evaluate_analytics --output ../docs/evaluation.md
+
+# From frontend
+npm run lint
+npm run build
+npx playwright-core install chromium
+npm run test:e2e
 ```
 
-The FastAPI lifespan initializes `datasets` and `conversations` tables in the configured database before serving requests. The default is `backend/insightforge.db` when started using the command above. Dataset source files and normalized Parquet files are saved under `backend/storage/datasets/`.
+The browser suite builds the frontend and starts isolated temporary SQLite and Vite preview instances. Set `TEST_PYTHON` to use a specific interpreter or `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use installed Chromium. Set `INSIGHTFORGE_TEST_URL` to test an isolated deployed stack instead. The tests create synthetic accounts, datasets, and runs. Automated checks use mocked or disabled Groq. [Measured analytical evaluation](docs/evaluation.md)
 
-## Dataset upload and profiling
+## Docker deployment
 
-Upload a CSV or XLSX file using `POST /api/datasets/upload`. The upload response contains dataset metadata and the complete profile. List, retrieve, preview, profile, and delete routes are also available under `/api/datasets`. See [backend/API.md](backend/API.md) for endpoint documentation and sample responses.
+1. Copy the root `.env.example` to `.env`. Generate two independent random values with `python -c "import secrets; print(secrets.token_hex(32))"`. Put one in `POSTGRES_PASSWORD` and the other in `AUTH_JWT_SECRET`.
+2. Run `docker compose config --quiet` and `docker compose up --build -d --wait`.
+3. Open **http://localhost:8080** and register. Nginx serves the UI and proxies `/api` on the same origin. PostgreSQL and FastAPI stay on the Compose network.
 
-The default upload limit is 50 MiB. Configure it with `MAX_UPLOAD_SIZE_MB` in `backend/.env`. CSV delimiter and common encoding detection, duplicate header normalization, empty/malformed file handling, and original file preservation are included.
+For access beyond the local machine, use an HTTPS reverse proxy, set `APP_ORIGIN` to the public origin, and set `AUTH_COOKIE_SECURE=true`. Compose binds to loopback by default. Set `AUTH_ALLOW_REGISTRATION=false` after creating demo accounts if registration should be closed. Adjust `MAX_UPLOAD_SIZE_MB` and `NGINX_MAX_UPLOAD_BODY` together when increasing the upload limit. Back up the PostgreSQL metadata and the dataset volume together. A normal `docker compose down` preserves both volumes.
 
-Run backend tests from the `backend` directory:
+Existing local datasets keep their files and history after the ownership upgrade. Register the intended account, then assign the specific dataset from the `backend` directory.
 
-```powershell
-python -m pytest
+```sh
+python -m app.database.claim_legacy --dataset DATASET_UUID --email owner@example.com
 ```
 
-## Architecture and status
+## Known limitations
 
-The backend also supports deterministic cleaning recommendations, previews, approved transformations, and version history. An approved restore creates a new version using the initial dataset, and the uploaded source file stays intact. Use the [cleaning API walkthrough](backend/API.md#dataset-cleaning) to try the workflow.
-
-The semantic API identifies candidate dimensions, measures, dates, identifiers and other roles. It also reports descriptive relationships and suggests questions supported by the current dataset version. The API works without a Groq key. See the [semantic API walkthrough](backend/API.md#semantic-dataset-intelligence).
-
-With Groq configured, you can request optional semantic descriptions or have the model prioritize existing cleaning recommendations. The provider also exposes reusable structured tasks for planning, clarification, and explanations of verified results. See the [Groq setup and live smoke test](backend/API.md#optional-groq-integration).
-
-LangGraph now runs dataset preparation and conversational analytics. Preparation pauses for a cleaning decision and saves its checkpoint. Analytics can use a Groq-generated plan or a caller-supplied plan, and returns verified values with a Plotly-compatible chart when the result supports one. See the [workflow API walkthrough](backend/API.md#langgraph-workflows).
-
-Use the natural-language analytics API to ask ordinary English questions about a dataset. Common questions run locally. The optional Groq planner handles other phrasing, and all plans pass through the same validation and numerical checks. The API supports background runs and follow-up questions about previously returned groups. See the [natural-language analytics walkthrough](backend/API.md#natural-language-analytics).
-
-Analytics responses include responsive Plotly figures when the data supports a chart. The Critic verifies the chart and written answer alongside the numerical results, and the workflow can retry a presentation error once. See [chart selection and validation](backend/API.md#plotly-figures-and-validation).
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for system boundaries and future phases.
+- The deployment targets one backend service. Job scheduling and live agent activity are process-local. Checkpoints persist, and saved background jobs can be checked or resumed after a restart.
+- The default upload limit is 50 MiB. XLSX reads the first worksheet, and profiling and cleaning work in memory within configured bounds.
+- Account email verification, password recovery, distributed abuse controls, and managed TLS are outside this version. Groq shares the configured account quota.
+- The evaluation covers small, known fixtures. It measures the tested questions and configuration. [Security review and deployment evidence](docs/release-verification.md)

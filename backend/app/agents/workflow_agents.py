@@ -102,7 +102,7 @@ def traced(agent: str, task: str, action: Callable):
 
 
 def _current(state: WorkflowState, context: WorkflowContext):
-    dataset = get_dataset(context.db, state["dataset_id"])
+    dataset = get_dataset(context.db, state["dataset_id"], context.owner_id)
     if dataset.current_version != state["dataset_version"]:
         raise CleaningConflict("A newer dataset version is available.")
     return dataset
@@ -200,7 +200,7 @@ def approve_cleaning(state: WorkflowState) -> WorkflowState:
 
 def execute_cleaning(state: WorkflowState, context: WorkflowContext):
     run = context.db.get(WorkflowRun, state["workflow_id"])
-    dataset = get_dataset(context.db, state["dataset_id"])
+    dataset = get_dataset(context.db, state["dataset_id"], context.owner_id)
     if run.cleaned_version is None:
         if dataset.current_version != state["dataset_version"]:
             raise CleaningConflict("The approved preview is stale.")
@@ -265,7 +265,7 @@ def planning(state: WorkflowState, context: WorkflowContext):
 
 
 def _prepared(state: WorkflowState, context: WorkflowContext):
-    dataset = get_dataset(context.db, state["dataset_id"])
+    dataset = get_dataset(context.db, state["dataset_id"], context.owner_id)
     path = dataset_artifact(dataset, context.storage_root, state["cleaned_dataset_path"])
     return prepare_analysis(
         path, SemanticProfile.model_validate(state["semantic_metadata"]), QueryPlan.model_validate(state["analysis_plan"]),

@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.api.auth import CurrentUser
 from app.config import settings
 from app.database.session import get_db
 from app.models import Dataset
@@ -64,19 +65,23 @@ def _metadata(dataset: Dataset) -> DatasetMetadata:
     )
 
 
-def _get_or_404(db: Session, dataset_id: UUID) -> Dataset:
+def owned_dataset(dataset_id: UUID, db: Annotated[Session, Depends(get_db)], user: CurrentUser) -> Dataset:
     try:
-        return get_dataset(db, str(dataset_id))
+        return get_dataset(db, str(dataset_id), user.id)
     except DatasetNotFoundError as error:
         raise HTTPException(status_code=404, detail="Dataset not found.") from error
 
 
+OwnedDataset = Annotated[Dataset, Depends(owned_dataset)]
+
+
 @router.post("/upload", response_model=DatasetUploadResponse, status_code=status.HTTP_201_CREATED)
-async def upload_dataset(
+def upload_dataset(
     file: Annotated[UploadFile, File(...)],
     db: Annotated[Session, Depends(get_db)],
     storage_root: Annotated[Path, Depends(get_storage_root)],
     max_upload_bytes: Annotated[int, Depends(get_upload_limit)],
+    user: CurrentUser,
 ) -> DatasetUploadResponse:
     original_filename = sanitize_filename(file.filename or "")
     extension = Path(original_filename).suffix.lower()
@@ -84,13 +89,15 @@ async def upload_dataset(
         raise HTTPException(status_code=400, detail="Only .csv and .xlsx files are supported.")
 
     staging_dir = storage_root / ".staging"
+    if staging_dir.resolve() != staging_dir:
+        raise HTTPException(503, "Upload storage is unavailable.")
     staging_dir.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     total_size = 0
     try:
         with tempfile.NamedTemporaryFile(prefix="upload-", suffix=extension, dir=staging_dir, delete=False) as temp_file:
             temporary_path = Path(temp_file.name)
-            while chunk := await file.read(1024 * 1024):
+            while chunk := file.file.read(1024 * 1024):
                 total_size += len(chunk)
                 if total_size > max_upload_bytes:
                     raise HTTPException(
@@ -103,16 +110,15 @@ async def upload_dataset(
             raise HTTPException(status_code=422, detail="The uploaded file is empty.")
 
         try:
-            dataset = create_dataset(temporary_path, original_filename, total_size, storage_root, db)
+            dataset = create_dataset(temporary_path, original_filename, total_size, storage_root, db, owner_id=user.id)
         except DatasetIngestionError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         except Exception as error:
-            logger.exception("Dataset upload failed for %s", original_filename)
+            logger.error("Dataset upload failed (%s).", type(error).__name__)
             raise HTTPException(status_code=500, detail="Unable to store and profile the uploaded dataset.") from error
 
         return DatasetUploadResponse(**_metadata(dataset).model_dump(), profile=dataset.profile_json or {})
     finally:
-        await file.close()
         if temporary_path and temporary_path.exists():
             temporary_path.unlink(missing_ok=True)
 
@@ -120,32 +126,30 @@ async def upload_dataset(
 @router.get("", response_model=list[DatasetMetadata])
 def get_datasets(
     db: Annotated[Session, Depends(get_db)],
+    user: CurrentUser,
+    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 500,
 ) -> list[DatasetMetadata]:
-    return [_metadata(dataset) for dataset in list_datasets(db)]
+    return [_metadata(dataset) for dataset in list_datasets(db, user.id, offset, limit)]
 
 
 @router.get("/upload-policy")
-def upload_policy() -> dict:
+def upload_policy(_: CurrentUser) -> dict:
     return {"max_size_bytes": settings.max_upload_size_bytes, "extensions": sorted(SUPPORTED_EXTENSIONS)}
 
 
 @router.get("/{dataset_id}", response_model=DatasetMetadata)
-def get_dataset_metadata(
-    dataset_id: UUID,
-    db: Annotated[Session, Depends(get_db)],
-) -> DatasetMetadata:
-    return _metadata(_get_or_404(db, dataset_id))
+def get_dataset_metadata(dataset: OwnedDataset) -> DatasetMetadata:
+    return _metadata(dataset)
 
 
 @router.get("/{dataset_id}/preview", response_model=DatasetPreviewResponse)
 def preview_dataset(
-    dataset_id: UUID,
-    db: Annotated[Session, Depends(get_db)],
+    dataset: OwnedDataset,
     storage_root: Annotated[Path, Depends(get_storage_root)],
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
 ) -> DatasetPreviewResponse:
-    dataset = _get_or_404(db, dataset_id)
     try:
         rows = read_preview(dataset, storage_root, offset, limit)
     except DatasetNotFoundError as error:
@@ -163,11 +167,7 @@ def preview_dataset(
 
 
 @router.get("/{dataset_id}/profile", response_model=DatasetProfileResponse)
-def profile_dataset_endpoint(
-    dataset_id: UUID,
-    db: Annotated[Session, Depends(get_db)],
-) -> DatasetProfileResponse:
-    dataset = _get_or_404(db, dataset_id)
+def profile_dataset_endpoint(dataset: OwnedDataset) -> DatasetProfileResponse:
     if not dataset.profile_json:
         raise HTTPException(status_code=409, detail="Dataset profile is not available.")
     return DatasetProfileResponse(dataset_id=dataset.dataset_id, profile=dataset.profile_json)
@@ -175,9 +175,8 @@ def profile_dataset_endpoint(
 
 @router.delete("/{dataset_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_dataset(
-    dataset_id: UUID,
+    dataset: OwnedDataset,
     db: Annotated[Session, Depends(get_db)],
     storage_root: Annotated[Path, Depends(get_storage_root)],
 ) -> None:
-    dataset = _get_or_404(db, dataset_id)
     delete_dataset(db, dataset, storage_root)

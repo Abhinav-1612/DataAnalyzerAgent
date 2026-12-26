@@ -1,5 +1,13 @@
 # Dataset API
 
+## Authentication
+
+The liveness and readiness endpoints are public. Dataset, workflow, analytics, and AI routes require an account. Send `Authorization: Bearer <access_token>` with the examples below. To get a token, send `POST /api/auth/register?transport=bearer` or `POST /api/auth/login?transport=bearer` with a JSON email address and password. Registration requires a password of 12–128 characters and may be disabled by the operator.
+
+Browser sign-in omits `transport` and receives an HttpOnly session cookie. Cookie-authenticated writes require the allowed browser origin. `GET /api/auth/me` returns the current account and `POST /api/auth/logout` revokes that session. Dataset lookups return `404` for resources owned by another account.
+
+`GET /api/datasets` accepts `offset` and a `limit` up to 500. `GET /api/analytics/history` accepts optional `dataset_id`, `conversation_id`, and a `limit` up to 50. `GET /api/datasets/{id}/workflows/{workflow_id}/activity` returns task status without the full analytical response. The shared provider usage endpoint is disabled by default and can be enabled with `EXPOSE_SHARED_PROVIDER_USAGE` in a trusted environment.
+
 All dataset endpoints are under `/api/datasets`. Uploads use multipart field `file`. CSV and XLSX files are accepted, with a default maximum upload size of 50 MiB (`MAX_UPLOAD_SIZE_MB`). The source file is stored byte-for-byte in `backend/storage/datasets/<dataset-id>/original/`; a normalized Parquet copy and a cached deterministic profile are stored with it.
 
 ## Endpoints

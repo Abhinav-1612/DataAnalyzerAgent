@@ -5,11 +5,14 @@ from __future__ import annotations
 import csv
 import io
 from pathlib import Path
+from zipfile import ZipFile
 
 import pandas as pd
 from charset_normalizer import from_bytes
+from openpyxl import load_workbook
 from pandas.api.types import is_object_dtype
 
+from app.config import settings
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx"}
 
 
@@ -39,6 +42,8 @@ def _detect_encoding(sample_bytes: bytes) -> str:
 
 def _normalized_columns(original_names: list[object]) -> tuple[list[str], list[str]]:
     originals = ["" if name is None else str(name) for name in original_names]
+    if any(len(name) > 240 for name in originals):
+        raise DatasetIngestionError("Column names must contain at most 240 characters.")
     normalized: list[str] = []
     used: set[str] = set()
     for index, original in enumerate(originals, start=1):
@@ -67,13 +72,25 @@ def _validate_csv_rows(path: Path, encoding: str, delimiter: str, expected_colum
         with path.open("r", encoding=encoding, errors="replace", newline="") as source:
             reader = csv.reader(source, delimiter=delimiter, strict=True)
             next(reader, None)
+            records = 0
             for line_number, row in enumerate(reader, start=2):
+                if not row:
+                    continue
+                records += 1
+                _check_shape(records, expected_columns)
                 if row and len(row) != expected_columns:
                     raise DatasetIngestionError(
                         f"Malformed CSV row near line {line_number}: expected {expected_columns} fields, got {len(row)}."
                     )
+                if any("\x00" in cell for cell in row):
+                    raise DatasetIngestionError("CSV fields cannot contain null characters.")
     except csv.Error as error:
-        raise DatasetIngestionError(f"Malformed CSV structure: {error}") from error
+        raise DatasetIngestionError("Malformed CSV structure or a field exceeds the parser limit.") from error
+
+
+def _check_shape(rows: int, columns: int) -> None:
+    if rows > settings.max_ingest_rows or columns > settings.max_ingest_columns or rows * columns > settings.max_ingest_cells:
+        raise DatasetIngestionError("The dataset exceeds the configured row, column, or cell limit.")
 
 
 def _read_csv(path: Path) -> tuple[pd.DataFrame, list[str], list[str]]:
@@ -90,6 +107,9 @@ def _read_csv(path: Path) -> tuple[pd.DataFrame, list[str], list[str]]:
         original_values = next(header_reader, None)
         if original_values is None:
             raise DatasetIngestionError("The CSV file does not contain a header row.")
+        _check_shape(0, len(original_values))
+        if any("\x00" in header for header in original_values):
+            raise DatasetIngestionError("CSV headers cannot contain null characters.")
         original_names, normalized_names = _normalized_columns(original_values)
         _validate_csv_rows(path, encoding, delimiter, len(original_names))
         dataframe = pd.read_csv(
@@ -104,7 +124,7 @@ def _read_csv(path: Path) -> tuple[pd.DataFrame, list[str], list[str]]:
     except DatasetIngestionError:
         raise
     except Exception as error:
-        raise DatasetIngestionError(f"Unable to parse CSV file: {error}") from error
+        raise DatasetIngestionError("Unable to parse the CSV file.") from error
 
     if len(original_names) != dataframe.shape[1]:
         raise DatasetIngestionError("The CSV header does not match the number of data columns.")
@@ -114,20 +134,36 @@ def _read_csv(path: Path) -> tuple[pd.DataFrame, list[str], list[str]]:
 
 def _read_xlsx(path: Path) -> tuple[pd.DataFrame, list[str], list[str]]:
     try:
-        raw = pd.read_excel(path, header=None, engine="openpyxl")
-        if raw.empty or raw.shape[0] == 0 or raw.shape[1] == 0:
+        with ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > 2000 or sum(entry.file_size for entry in entries) > settings.max_xlsx_expanded_mb * 1024**2:
+                raise DatasetIngestionError("The XLSX archive exceeds the configured expansion limit.")
+        workbook = load_workbook(path, read_only=True, data_only=True, keep_links=False)
+        try:
+            if not workbook.worksheets:
+                raise DatasetIngestionError("The XLSX file does not contain a worksheet.")
+            worksheet = workbook.worksheets[0]
+            worksheet.reset_dimensions()
+            records = []
+            columns = 0
+            for row in worksheet.iter_rows(values_only=True):
+                columns = max(columns, len(row))
+                _check_shape(len(records), columns)
+                records.append(row)
+        finally:
+            workbook.close()
+        while records and not any(value is not None for value in records[-1]):
+            records.pop()
+        if not records or not columns:
             raise DatasetIngestionError("The XLSX file is empty.")
-        original_names, normalized_names = _normalized_columns(raw.iloc[0].tolist())
-        dataframe = raw.iloc[1:].reset_index(drop=True)
-        if len(original_names) != dataframe.shape[1]:
-            raise DatasetIngestionError("The XLSX header does not match the number of data columns.")
-        dataframe.columns = normalized_names
-        dataframe = dataframe.infer_objects()
+        header = list(records[0]) + [None] * (columns - len(records[0]))
+        original_names, normalized_names = _normalized_columns(header)
+        dataframe = pd.DataFrame((list(row) + [None] * (columns - len(row)) for row in records[1:]), columns=normalized_names)
         return dataframe, original_names, normalized_names
     except DatasetIngestionError:
         raise
     except Exception as error:
-        raise DatasetIngestionError(f"Unable to parse XLSX file: {error}") from error
+        raise DatasetIngestionError("Unable to parse the XLSX file.") from error
 
 
 def load_dataset(path: str | Path, extension: str) -> tuple[pd.DataFrame, list[str], list[str]]:

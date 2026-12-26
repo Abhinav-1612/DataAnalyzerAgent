@@ -2,7 +2,6 @@ import plotly.graph_objects as go
 import pytest
 from scipy.stats import ttest_ind
 
-from tests.test_datasets_api import client
 from tests.test_natural_analytics import ask, upload
 
 
