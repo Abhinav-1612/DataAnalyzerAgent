@@ -74,6 +74,8 @@ Set `GROQ_API_KEY` in `backend/.env` to enable optional AI-assisted planning or 
 
 Other questions include “Is rainfall correlated with crop yield?”, “Which columns have the highest missing-value percentage?”, and “What is the yearly drought rate trend?”
 
+Interactive charts appear below the answer in the chat. Leave the **Chart** menu on **Automatic**, or choose a chart before sending the question. Try **Pie chart** with “Count records by country” to see each country's share of the records.
+
 ## API and testing
 
 FastAPI serves interactive documentation at **http://localhost:8000/docs**. The liveness route is `GET /api/health`. The readiness route is `GET /api/ready`. API clients can register or log in with `?transport=bearer` and send the returned JWT as `Authorization: Bearer <token>`. The browser uses an HttpOnly cookie. [API endpoints and examples](backend/API.md)

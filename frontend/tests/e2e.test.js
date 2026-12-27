@@ -128,6 +128,12 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
       const [download] = await Promise.all([page.waitForEvent('download'), button('Download ' + extension).click()])
       assert.ok(download.suggestedFilename().endsWith('.' + extension.toLowerCase()))
     }
+    await link('New analysis').click()
+    await page.getByRole('combobox', { name: 'Chart', exact: true }).selectOption('pie')
+    await question.fill('Count records by country')
+    await button('Send question').click()
+    await page.locator('.js-plotly-plot .pielayer .slice').first().waitFor(timeout)
+    assert.equal(await page.locator('.js-plotly-plot .pielayer .slice').count(), 3)
   })
 
   await step('dashboard live data, XLSX preview, errors, themes and mobile navigation', async () => {
