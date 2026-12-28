@@ -217,6 +217,26 @@ def test_background_failure_is_visible_in_status_and_history(client, monkeypatch
     assert history[0]["status"] == "failed"
 
 
+def test_dataset_row_count_and_poll_before_final_answer(client, monkeypatch):
+    from app.api import analytics
+
+    url = upload(client)
+    counted = ask(client, url, "How many records are in this dataset?", background=True)
+    endpoint = f"{url}/{counted['execution_id']}"
+    final = client.get(endpoint).json()
+    assert final["status"] == "completed", final
+    assert final["plan"]["aggregation"] == "count_rows"
+    assert final["results"][0]["value"] == 12
+
+    real_snapshot = analytics.get_workflow
+    monkeypatch.setattr(analytics, "get_workflow", lambda *args: real_snapshot(*args).model_copy(
+        update={"status": "needs_clarification", "result": None},
+    ))
+    pending = client.get(endpoint).json()
+    assert pending["status"] == "running"
+    assert pending["answer"] == "The analysis is still running."
+
+
 def test_insurance_share_chart_and_smoker_comparison(client):
     url = upload(client, (FIXTURES / "golden_insurance.csv").read_bytes())
     share = ask(client, url, "Draw a pie chart of the share of records by region")

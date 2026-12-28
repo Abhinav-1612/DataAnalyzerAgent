@@ -301,7 +301,10 @@ def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -
             # "Correlated with <measure>" supplies a second measure, not a filter.
             is_display_order = suffix in {"ascending order", "descending order", "alphabetical order", "reverse alphabetical order"}
             names_in_matrix = "correlation matrix" in text and len(selected_measures) >= 2 and scope[0].startswith("for ")
-            if suffix not in recognized and not is_bin_count and not is_display_order and not names_in_matrix:
+            dataset_scope = scope[0].startswith("in ") and re.fullmatch(
+                r"(?:(?:this|the|my|current) )?(?:dataset|data|file|table)", suffix,
+            )
+            if suffix not in recognized and not is_bin_count and not is_display_order and not names_in_matrix and not dataset_scope:
                 return None
     if re.search(r"\b(missing|null|completeness)\b", text):
         if "completeness" in text.split() or "complete" in text.split():

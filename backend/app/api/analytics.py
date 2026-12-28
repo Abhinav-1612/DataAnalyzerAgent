@@ -54,7 +54,8 @@ def history(
             with open_workflow_graph(root, public_id) as graph:
                 for run, dataset, job in group:
                     state = graph.get_state(_config(run.id)).values
-                    status = "failed" if job and job.failure else state.get("terminal_status")
+                    result = state.get("final_result") or {}
+                    status = "failed" if job and job.failure else (state.get("terminal_status") if result else None)
                     status = status or ("running" if state else "queued")
                     created = run.created_at
                     if created.tzinfo is None:
@@ -64,7 +65,7 @@ def history(
                         "conversation_id": run.conversation_id, "created_at": created,
                         "question": state.get("user_question") or (job.request.get("question") if job else None),
                         "status": status,
-                        "answer": (state.get("final_result") or {}).get("answer") or (job.failure if job else None),
+                        "answer": result.get("answer") or (job.failure if job else None),
                     }
         except WorkflowNotFound:
             continue
@@ -73,9 +74,10 @@ def history(
 
 def _result(snapshot: WorkflowSnapshot) -> AnalyticsResponse:
     payload = snapshot.result or {"answer": "The analysis is still running."}
+    status = snapshot.status if snapshot.result else "running"
     return AnalyticsResponse(
         execution_id=snapshot.workflow_id, dataset_id=snapshot.dataset_id, dataset_version=snapshot.dataset_version,
-        conversation_id=snapshot.conversation_id, status=snapshot.status, **payload,
+        conversation_id=snapshot.conversation_id, status=status, **payload,
     )
 
 
