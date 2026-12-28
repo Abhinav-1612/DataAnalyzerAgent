@@ -18,7 +18,7 @@ async function register(page, email) {
   assert.ok(valid, 'The registration form should accept the fixture credentials')
   const [response] = await Promise.all([
     page.waitForResponse((reply) => reply.request().method() === 'POST' && new URL(reply.url()).pathname === '/api/auth/register'),
-    page.getByLabel('Password', { exact: true }).press('Enter'),
+    page.getByRole('button', { name: 'Create account', exact: true }).click(),
   ])
   assert.equal(response.status(), 201)
   await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor(timeout)
