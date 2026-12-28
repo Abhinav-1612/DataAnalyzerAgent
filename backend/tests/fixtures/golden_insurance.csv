@@ -1,0 +1,14 @@
+policy_id,region,age,smoker,charges,claims,premium
+P01,North,20,no,1000,0,100
+P02,North,30,yes,3000,1,300
+P03,North,40,no,2000,2,200
+P04,South,35,yes,4000,1,400
+P05,South,45,no,2500,0,250
+P06,South,55,yes,5000,3,500
+P07,East,25,no,1500,0,150
+P08,East,35,yes,3500,2,350
+P09,East,45,no,,1,270
+P10,West,30,no,1800,0,180
+P11,West,50,yes,6000,3,600
+P12,West,60,yes,7000,4,700
+P12,West,60,yes,7000,4,700

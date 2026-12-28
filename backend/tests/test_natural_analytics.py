@@ -201,6 +201,34 @@ def test_different_dataset_calendar_buckets_and_background_results(client):
     assert compare["results"][0]["value"] == 160
 
 
+def test_background_failure_is_visible_in_status_and_history(client, monkeypatch):
+    def fail(*args):
+        raise RuntimeError("fixture internal diagnostic")
+
+    monkeypatch.setattr("app.api.analytics.run_analytics_job", fail)
+    url = upload(client)
+    queued = ask(client, url, "What is the average rainfall?", background=True)
+    saved = client.get(f"{url}/{queued['execution_id']}").json()
+    assert saved["status"] == "failed"
+    assert "retry" in saved["answer"]
+    assert "fixture internal diagnostic" not in saved["answer"]
+    history = client.get("/api/analytics/history").json()
+    assert history[0]["execution_id"] == queued["execution_id"]
+    assert history[0]["status"] == "failed"
+
+
+def test_insurance_share_chart_and_smoker_comparison(client):
+    url = upload(client, (FIXTURES / "golden_insurance.csv").read_bytes())
+    share = ask(client, url, "Draw a pie chart of the share of records by region")
+    assert share["status"] == "completed", share
+    assert share["chart"]["kind"] == "pie"
+    assert share["chart"]["data"][0]["values"] == [3, 3, 3, 4]
+    comparison = ask(client, url, "Compare average charges across non-smokers and smokers")
+    assert comparison["status"] == "completed", comparison
+    assert [row["groups"] for row in comparison["results"]] == [[False], [True]]
+    assert [row["value"] for row in comparison["results"]] == pytest.approx([1760, 5071.428571428572])
+
+
 def test_groq_plan_is_validated_and_cannot_read_sensitive_columns_or_change_metric_definition(client):
     prompts = []
     plan = AnalyticalPlan(operation="aggregate", metric="Rainfall_mm", aggregation="mean")

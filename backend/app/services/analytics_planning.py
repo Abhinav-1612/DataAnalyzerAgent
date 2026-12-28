@@ -206,6 +206,18 @@ def asks_to_chart_result(question: str) -> bool:
     ))
 
 
+def _boolean_group_requested(text: str, name: str) -> bool:
+    if re.search(rf"\b(?:by|across|per|each|which|compare)\s+(?:the\s+)?{re.escape(normalized(name))}\b", text):
+        return True
+    for alias in aliases(name):
+        positive = re.escape(alias)
+        negative = rf"non\s*{positive}"
+        join = r"\s+(?:and|versus|vs)\s+"
+        if re.search(rf"\b(?:{positive}{join}{negative}|{negative}{join}{positive})\b", text):
+            return True
+    return False
+
+
 def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -> AnalyticalPlan | None:
     """Recognize common requests. Return None when the wording needs Groq or clarification."""
     columns = public_columns(profile)
@@ -354,12 +366,17 @@ def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -
     count = re.search(r"\b(how many|count|number of) (?:distinct |unique )?", text)
     grouping = bool(re.search(r"\b(by|across|per|each|which|compare)\b", text) or rank_words)
     groups = [name for name in group_candidates if columns[name].role != "date_time" or visualization == "heatmap"] if grouping else []
-    groups = [name for name in groups if columns[name].role != "boolean" or re.search(
-        rf"\b(?:by|across|per|each|which|compare)\s+(?:the\s+)?{re.escape(normalized(name))}\b", text,
-    )]
+    groups = [name for name in groups if columns[name].role != "boolean" or _boolean_group_requested(text, name)]
     metric = ""
     positive = ""
-    if rate:
+    part_to_whole = bool(groups and visualization in {"pie", "donut"} and re.search(
+        r"\b(?:share|percent(?:age)?|proportion) of (?:the )?(?:rows|records|observations|entries)\b", text,
+    ))
+    if part_to_whole:
+        aggregation = "count_rows"
+        if not rank_words:
+            common["limit"] = 100
+    elif rate:
         explicit = re.search(r"\b(?:share|percent(?:age)?|proportion)\s+of\s+(.+?)\s+(?:is|equals)\s+[\"']?([^?!\"']+?)[\"']?\s*[?!]?$", body, re.I)
         metric = _one(explicit[1], columns, "indicator") if explicit else _one(body, bools, "binary indicator", concepts=True)
         if explicit and metric and columns[metric].role in DIMENSIONS - {"date_time"}:

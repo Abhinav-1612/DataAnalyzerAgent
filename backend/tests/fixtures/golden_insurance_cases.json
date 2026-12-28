@@ -1,0 +1,27 @@
+{
+  "profile": {"row_count": 13, "column_count": 7, "missing_value_count": 1, "duplicate_row_count": 1},
+  "cleaned_profile": {"row_count": 12, "column_count": 7, "missing_value_count": 1, "duplicate_row_count": 0},
+  "cases": [
+    {"id": "columns", "question": "What are the coloumn name present?", "groups": ["policy_id", "region", "age", "smoker", "charges", "claims", "premium"], "kind": "column_list", "chart": null},
+    {"id": "row-count", "question": "Count records", "operation": "aggregate", "aggregation": "count_rows", "values": [13], "chart": {"kind": "indicator", "values": [13]}},
+    {"id": "unique-policies", "question": "How many distinct policy IDs?", "operation": "aggregate", "metric": "policy_id", "aggregation": "count_distinct", "values": [12], "chart": {"kind": "indicator", "values": [12]}},
+    {"id": "charges-total", "question": "What is the total charges?", "operation": "aggregate", "metric": "charges", "aggregation": "sum", "values": [44300], "observations": [12], "chart": {"kind": "indicator", "values": [44300]}},
+    {"id": "charges-average", "question": "What is the average of charges?", "operation": "aggregate", "metric": "charges", "aggregation": "mean", "values": [3691.666666666667], "observations": [12], "chart": {"kind": "indicator", "values": [3691.666666666667]}},
+    {"id": "east-average", "question": "What is the average charges where region equals East?", "operation": "aggregate", "metric": "charges", "aggregation": "mean", "values": [2500], "observations": [2], "chart": {"kind": "indicator", "values": [2500]}},
+    {"id": "age-filter", "question": "How many records where age >= 50?", "operation": "aggregate", "aggregation": "count_rows", "values": [4], "chart": {"kind": "indicator", "values": [4]}},
+    {"id": "smoker-count", "question": "Count records by smoker", "operation": "group_aggregate", "aggregation": "count_rows", "groups": [false, true], "values": [6, 7], "chart": {"kind": "bar", "values": [6, 7]}},
+    {"id": "smoker-rank", "question": "Which smoker group has the highest average age?", "operation": "group_aggregate", "metric": "age", "aggregation": "mean", "groups": [true], "values": [46.42857142857143], "observations": [7], "chart": {"kind": "bar", "values": [46.42857142857143]}},
+    {"id": "smoker-rate", "question": "What is the smoker rate?", "operation": "aggregate", "metric": "smoker", "aggregation": "percentage", "values": [53.84615384615385], "denominators": [13], "chart": {"kind": "indicator", "values": [53.84615384615385]}},
+    {"id": "region-mean", "question": "Show average charges by region as a bar graph", "operation": "group_aggregate", "metric": "charges", "aggregation": "mean", "groups": ["East", "North", "South", "West"], "values": [2500, 2000, 3833.3333333333335, 5450], "observations": [2, 3, 3, 4], "chart": {"kind": "bar", "values": [2500, 2000, 3833.3333333333335, 5450]}},
+    {"id": "region-pie", "question": "Draw a pie chart of regions", "visualization": "bar", "operation": "group_aggregate", "aggregation": "count_rows", "groups": ["East", "North", "South", "West"], "values": [3, 3, 3, 4], "chart": {"kind": "pie", "values": [3, 3, 3, 4]}},
+    {"id": "share-chart", "question": "Draw a pie chart of the share of records by region", "operation": "group_aggregate", "aggregation": "count_rows", "groups": ["East", "North", "South", "West"], "values": [3, 3, 3, 4], "chart": {"kind": "pie", "values": [3, 3, 3, 4]}},
+    {"id": "smoker-comparison", "question": "Compare average charges across non-smokers and smokers", "operation": "group_aggregate", "aggregation": "mean", "metric": "charges", "groups": [false, true], "values": [1760, 5071.428571428572], "observations": [5, 7], "chart": {"kind": "bar", "values": [1760, 5071.428571428572]}},
+    {"id": "top-regions", "question": "Show the top 2 regions by total charges", "operation": "group_aggregate", "metric": "charges", "aggregation": "sum", "groups": ["West", "South"], "values": [21800, 11500], "chart": {"kind": "bar", "values": [21800, 11500]}},
+    {"id": "rechart", "question": "Create the chart for priper analysis", "conversation_from": "top-regions", "visualization": "horizontal_bar", "operation": "group_aggregate", "metric": "charges", "aggregation": "sum", "groups": ["West", "South"], "values": [21800, 11500], "chart": {"kind": "horizontal_bar", "values": [21800, 11500]}},
+    {"id": "missing", "question": "Which columns have the highest missing-value percentage?", "operation": "missingness", "groups": ["charges"], "values": [7.6923076923076925], "chart": {"kind": "bar", "values": [7.6923076923076925]}},
+    {"id": "invalid-pie", "question": "Compare average charges by region", "visualization": "pie", "operation": "group_aggregate", "metric": "charges", "aggregation": "mean", "groups": ["East", "North", "South", "West"], "values": [2500, 2000, 3833.3333333333335, 5450], "chart": {"kind": "bar", "values": [2500, 2000, 3833.3333333333335, 5450]}, "chart_note_contains": "part-to-whole"},
+    {"id": "unsupported-forecast", "question": "Forecast insurance charges in 2030", "status": "needs_clarification", "chart": null, "no_rows": true},
+    {"id": "ambiguous-rate", "question": "What is the charges rate?", "status": "needs_clarification", "chart": null, "no_rows": true},
+    {"id": "cleaned-total", "question": "What is the total charges?", "version": 2, "operation": "aggregate", "metric": "charges", "aggregation": "sum", "values": [37300], "observations": [11], "chart": {"kind": "indicator", "values": [37300]}}
+  ]
+}

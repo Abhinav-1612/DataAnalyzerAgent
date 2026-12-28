@@ -95,6 +95,8 @@ npm run test:e2e
 
 The browser suite builds the frontend and starts isolated temporary SQLite and Vite preview instances. Set `TEST_PYTHON` to use a specific interpreter or `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use installed Chromium. Set `INSIGHTFORGE_TEST_URL` to test an isolated deployed stack instead. The tests create synthetic accounts, datasets, and runs. Automated checks use mocked or disabled Groq. [Measured analytical evaluation](docs/evaluation.md)
 
+The [synthetic insurance fixture](backend/tests/fixtures/golden_insurance.csv) includes missing values, a duplicate, and known grouped totals. Run `python -m tests.evaluate_golden --output ../docs/golden-evaluation.md` from `backend` to check the [expected answers](backend/tests/fixtures/golden_insurance_cases.json), chart values, and cleaning results. [Golden evaluation results](docs/golden-evaluation.md)
+
 ## Docker deployment
 
 1. Copy the root `.env.example` to `.env`. Generate two independent random values with `python -c "import secrets; print(secrets.token_hex(32))"`. Put one in `POSTGRES_PASSWORD` and the other in `AUTH_JWT_SECRET`.

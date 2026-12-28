@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from datetime import timezone
+import logging
 from time import sleep
 from typing import Annotated
 from uuid import UUID
@@ -24,6 +25,7 @@ from app.services.workflows import (
 
 router = APIRouter(prefix="/datasets/{dataset_id}/analytics", tags=["analytics"])
 history_router = APIRouter(prefix="/analytics", tags=["analytics"])
+logger = logging.getLogger(__name__)
 Database = Annotated[Session, Depends(get_db)]
 Storage = Annotated[Path, Depends(get_storage_root)]
 Tasks = Annotated[AITasks, Depends(get_ai_tasks)]
@@ -88,17 +90,23 @@ def _queued(run: WorkflowRun, dataset: Dataset, job: AnalyticsJob) -> AnalyticsR
 def _background(bind, dataset_pk: int, root: Path, ai: AITasks, execution_id: str) -> None:
     with Session(bind) as db:
         for attempt in range(3):
-            dataset = db.get(Dataset, dataset_pk)
-            if dataset is None:
-                return
             try:
+                dataset = db.get(Dataset, dataset_pk)
+                if dataset is None:
+                    return
                 run_analytics_job(dataset, db, root, ai, execution_id)
                 return
             except WorkflowConflict:
                 db.rollback()
                 if attempt < 2:
                     sleep(0.25 * (attempt + 1))
-            except WorkflowNotFound:
+            except Exception as error:
+                db.rollback()
+                job = db.get(AnalyticsJob, execution_id)
+                if job is not None and not job.failure:
+                    job.failure = "The background analysis could not finish. Submit the question again to retry."
+                    db.commit()
+                logger.warning("Background analytics stopped (%s).", type(error).__name__)
                 return
 
 
