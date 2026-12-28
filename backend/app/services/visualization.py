@@ -67,11 +67,22 @@ def _distribution(plan, result, preference):
                "x": [f"{item['lower']:.6g} – {item['upper']:.6g}" for item in row["bins"]],
                "y": [item["count"] for item in row["bins"]],
                "customdata": [[item["lower"], item["upper"]] for item in row["bins"]]} for row in series]
-    return Encoding("histogram", traces, f"Distribution of {metric}", f"{metric} bin", "Count")
+    if preference == "horizontal_bar":
+        horizontal = [{**trace, "x": trace["y"], "y": trace["x"], "orientation": "h"} for trace in traces]
+        return Encoding("horizontal_bar", horizontal, f"Distribution of {metric}", "Count", f"{metric} bin")
+    kind = "bar" if preference == "bar" else "histogram"
+    return Encoding(kind, traces, f"Distribution of {metric}", f"{metric} bin", "Count")
 
 
 def _correlation(plan, result, preference):
     rows = result["rows"]
+    if plan.operation == "correlation_matrix" and preference in {"bar", "horizontal_bar"}:
+        pairs = {tuple(sorted((row["metric"], row["comparison_metric"]))): row for row in rows
+                 if row["metric"] != row["comparison_metric"] and _number(row["correlation"])}.values()
+        if pairs:
+            return _bar([f"{label(row['metric'])} vs {label(row['comparison_metric'])}" for row in pairs],
+                        [row["correlation"] for row in pairs], [row["paired_rows"] for row in pairs],
+                        "Pearson correlations", "Measure pair", "Pearson r", preference)
     if plan.operation == "correlation_matrix" or preference in {"heatmap", "correlation_heatmap"}:
         names = result.get("matrix_columns", [plan.metric, plan.comparison_metric])
         cells = {}
@@ -100,6 +111,9 @@ def _aggregate(plan, result, preference):
     suffix = "%" if scale == 100 else ""
     title = plan.aggregation.replace("_", " ").capitalize() + (f" of {label(plan.metric)}" if plan.metric else "")
     if not groups:
+        if preference in {"bar", "horizontal_bar"}:
+            return _bar([title], [numeric[0]["value"] * scale], [numeric[0]["observations"]],
+                        title, "Measure", title, preference, suffix)
         return Encoding("indicator", [{"type": "indicator", "mode": "number", "value": numeric[0]["value"] * scale}],
                         title, suffix=suffix)
     if preference == "heatmap" and len(groups) == 2:
@@ -148,8 +162,7 @@ def _aggregate(plan, result, preference):
     return encoding
 
 
-def select_encoding(plan: AnalyticalPlan, result: dict, preference=None) -> Encoding | None:
-    preference = preference or plan.visualization
+def _select_encoding(plan: AnalyticalPlan, result: dict, preference: str) -> Encoding | None:
     rows = result["rows"]
     if preference in {"none", "table"} or not rows:
         return None
@@ -166,10 +179,28 @@ def select_encoding(plan: AnalyticalPlan, result: dict, preference=None) -> Enco
         return _bar([label(r["group"]) for r in rows], [r["mean"] for r in rows], [r["observations"] for r in rows],
                     f"Group means of {label(plan.metric)}", label(plan.group_by[0]), "Mean", preference)
     if plan.operation == "outliers":
+        if preference in {"bar", "horizontal_bar"}:
+            return _bar([str(row["row_index"]) for row in rows], [row["value"] for row in rows],
+                        [1 for _ in rows], f"Potential outliers in {label(plan.metric)}",
+                        "Dataset row index", label(plan.metric), preference)
         return Encoding("scatter", [{"type": "scatter", "mode": "markers", "x": [r["row_index"] for r in rows],
                                      "y": [r["value"] for r in rows]}], f"Potential outliers in {label(plan.metric)}",
                         "Dataset row index", label(plan.metric))
     return _aggregate(plan, result, preference)
+
+
+def select_encoding(plan: AnalyticalPlan, result: dict, preference=None) -> Encoding | None:
+    preference = preference or plan.visualization
+    encoding = _select_encoding(plan, result, preference)
+    if (encoding and preference not in {"auto", encoding.kind} and not encoding.note
+            and (preference, encoding.kind) != ("heatmap", "correlation_heatmap")):
+        requested = preference.replace("_", " ")
+        alternative = encoding.kind.replace("_", " ")
+        if preference in {"pie", "donut"}:
+            encoding.note = f"A {requested} chart needs a complete set of parts of a whole. Showing the {alternative} view for this result."
+        else:
+            encoding.note = f"The {requested} view needs different data. Showing the {alternative} view for this result."
+    return encoding
 
 
 def _hover(encoding: Encoding, trace: dict) -> str:
@@ -179,8 +210,9 @@ def _hover(encoding: Encoding, trace: dict) -> str:
         return "%{y} × %{x}<br>Value: %{z:.5g}<br>Observations: %{customdata}<extra></extra>"
     if trace["type"] == "box":
         return "%{x}<br>Median: %{median:.5g}<br>Observations: %{customdata}<extra></extra>"
-    if encoding.kind == "histogram":
-        return "%{customdata[0]:.5g} – %{customdata[1]:.5g}<br>Count: %{y}<extra></extra>"
+    if encoding.kind == "histogram" or isinstance((trace.get("customdata") or [None])[0], list):
+        channel = "x" if encoding.kind == "horizontal_bar" else "y"
+        return f"%{{customdata[0]:.5g}} – %{{customdata[1]:.5g}}<br>Count: %{{{channel}}}<extra></extra>"
     value = "%{y:.5g}" if encoding.kind != "horizontal_bar" else "%{x:.5g}"
     category = "%{x}" if encoding.kind != "horizontal_bar" else "%{y}"
     counts = "<br>Observations: %{customdata}" if "customdata" in trace else ""

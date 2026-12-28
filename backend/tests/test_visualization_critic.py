@@ -13,6 +13,12 @@ from tests.test_natural_analytics import ask, upload
     ("Count records by country", "pie", "pie", "pie"),
     ("Count records by country", "donut", "donut", "pie"),
     ("Is rainfall correlated with crop yield?", "scatter", "scatter", "scatter"),
+    ("Is rainfall correlated with crop yield?", "bar", "bar", "bar"),
+    ("Show a correlation matrix of rainfall, temperature and crop yield", "bar", "bar", "bar"),
+    ("Show average rainfall by country as a bar graph", "pie", "bar", "bar"),
+    ("Draw a pie chart of countries", None, "pie", "pie"),
+    ("Create a pie chart of counts by country", None, "pie", "pie"),
+    ("Show the distribution of crop yield in 4 bins", "bar", "bar", "bar"),
     ("Show the distribution of crop yield in 4 bins", "histogram", "histogram", "bar"),
     ("Show the distribution of crop yield", "box", "box", "box"),
     ("Show average rainfall by country and region", "heatmap", "heatmap", "heatmap"),
@@ -57,6 +63,16 @@ def test_part_to_whole_rejects_nonadditive_and_truncated_rankings(client):
         assert result["status"] == "completed", result
         assert result["chart"]["kind"] == "bar"
         assert any("part-to-whole" in item for item in result["limitations"])
+        assert result["chart_note"] in result["limitations"]
+
+
+def test_chart_followup_reuses_previous_result_definition(client):
+    url = upload(client)
+    result = ask(client, url, "Count records by country")
+    chart = ask(client, url, "Draw a pie", conversation_id=result["conversation_id"])
+    assert chart["status"] == "completed", chart
+    assert chart["results"] == result["results"]
+    assert chart["chart"]["kind"] == "pie"
 
 
 def test_distribution_comparisons_significance_and_trend(client):

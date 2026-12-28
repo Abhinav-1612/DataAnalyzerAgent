@@ -148,6 +148,7 @@ function Conversation({ id, conversation, prompt, saveConversation }) {
           visualization: chart === 'auto' ? null : chart, background: true,
         }, signal)
       lastExecution.current = result.execution_id
+      if (!existing) setChart('auto')
       turn = { ...turn, conversation: result.conversation_id }
       updateTurn(turn.key, { ...turn, result })
       if (result.conversation_id && result.conversation_id !== conversation) {

@@ -103,6 +103,7 @@ class AnalyticsResponse(BaseModel):
     results: list[dict] = Field(default_factory=list)
     chart_data: list[dict] = Field(default_factory=list)
     chart: PlotlyFigure | None = None
+    chart_note: str | None = None
     validation: AnalyticsValidation | None = None
     statistics: dict | None = None
     insights: list[str] = Field(default_factory=list)

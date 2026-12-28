@@ -74,7 +74,7 @@ Set `GROQ_API_KEY` in `backend/.env` to enable optional AI-assisted planning or 
 
 Other questions include “Is rainfall correlated with crop yield?”, “Which columns have the highest missing-value percentage?”, and “What is the yearly drought rate trend?”
 
-Interactive charts appear below the answer in the chat. Leave the **Chart** menu on **Automatic**, or choose a chart before sending the question. Try **Pie chart** with “Count records by country” to see each country's share of the records.
+Interactive charts appear below the answer in the chat. **Automatic** chooses a chart based on the result. The **Chart** menu applies to the next question, and a chart named in the question takes priority. Try “Draw a pie chart of countries” or “Show average rainfall by country as a bar graph.” When a requested chart does not fit the data, the answer explains the alternative.
 
 ## API and testing
 

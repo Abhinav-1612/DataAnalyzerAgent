@@ -132,6 +132,9 @@ def test_column_list_uses_the_uploaded_schema_without_groq(client):
     assert [row["column"] for row in result["results"]] == ["age", "sex", "bmi", "children", "smoker", "region", "charges"]
     assert result["chart"] is None and result["validation"] is None
     assert client.get(f"{url}/{result['execution_id']}").json() == result
+    singular = ask(client, url, "what are the columns name", use_ai=True)
+    assert singular["result_kind"] == "column_list"
+    assert singular["results"] == result["results"]
     unsupported = ask(client, url, "Tell me a joke", use_ai=True)
     assert unsupported["status"] == "needs_clarification"
     assert "Groq is not configured" in unsupported["answer"]

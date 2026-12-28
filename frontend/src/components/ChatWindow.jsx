@@ -29,7 +29,7 @@ export function ChatInput({ question, setQuestion, chart, setChart, submit, disa
           {chartOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>
-      <small>Enter to send · Shift + Enter for a new line</small>
+      <small>A chart named in your question takes priority.</small>
     </div>
   </form>
 }

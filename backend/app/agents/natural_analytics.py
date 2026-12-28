@@ -4,7 +4,7 @@ from app.core.llm.exceptions import LLMError
 from app.graph.state import WorkflowContext, WorkflowState
 from app.schemas.analytics import AnalyticalPlan
 from app.schemas.semantic import SemanticProfile
-from app.services.analytics_planning import NeedsClarification, asks_for_column_names, plan_analytics
+from app.services.analytics_planning import NeedsClarification, asks_for_column_names, plan_analytics, requested_chart
 from app.services.analytics_results import summarize
 from app.services.dataset_storage import dataset_artifact, get_dataset
 from app.services.visualization import build_figure, select_encoding, verify_figure
@@ -36,9 +36,13 @@ def planning(state: WorkflowState, context: WorkflowContext):
     prior = state.get("previous_analytics")
     plan, source = plan_analytics(state["user_question"], profile, prior,
                                   state.get("relevant_message_history", []), context.ai, state["use_ai"])
-    if state.get("preferred_visualization"):
-        plan = plan.model_copy(update={"visualization": state["preferred_visualization"]})
+    named_chart = requested_chart(state["user_question"])
+    preference = named_chart if named_chart != "auto" else state.get("preferred_visualization")
+    if preference and preference != "auto":
+        plan = plan.model_copy(update={"visualization": preference})
     updates: WorkflowState = {"analytical_plan": plan.model_dump(mode="json")}
+    if named_chart != "auto":
+        updates["visualize"] = named_chart not in {"none", "table"}
     if plan.operation == "clarify":
         updates["terminal_status"] = "needs_clarification"
     return updates, {"operation": plan.operation, "source": source}, []
@@ -100,6 +104,9 @@ def _draft(plan: AnalyticalPlan, state: WorkflowState) -> dict:
                       state.get("analytics_assumptions", []))
     if state.get("analytics_chart_note"):
         draft["limitations"] = [*draft["limitations"], state["analytics_chart_note"]]
+        draft["chart_note"] = state["analytics_chart_note"]
+    elif not figure and state.get("visualize") and plan.visualization not in {"auto", "none", "table"}:
+        draft["chart_note"] = "There are no suitable values to plot for the requested chart."
     if "visualization" in state.get("repair_history", []):
         draft["limitations"] = [*draft["limitations"], "The chart was rebuilt using automatic selection."]
     return draft
