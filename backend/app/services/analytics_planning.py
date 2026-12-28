@@ -23,6 +23,15 @@ def normalized(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text).casefold()))
 
 
+def asks_for_column_names(question: str) -> bool:
+    return bool(re.fullmatch(
+        r"(?:(?:please )?(?:list|show|give|provide|tell)(?: me)? |what are |which are )?"
+        r"(?:all )?(?:the )?(?:categories or )?(?:columns?(?: names)?|headers?|field names)"
+        r"(?: (?:in|of|from|for|does) (?:this |the |my |current )?(?:dataset|data|table)(?: have)?)?(?: please)?",
+        normalized(question),
+    ))
+
+
 def public_columns(profile: SemanticProfile) -> dict[str, SemanticColumn]:
     return {
         item.column_name: item for item in profile.columns
@@ -412,7 +421,10 @@ def plan_analytics(question: str, profile: SemanticProfile, previous: dict | Non
                                   "model_unavailable", "invalid_credentials", "invalid_output", "unsupported_request",
                                   "context_limit"}:
                 raise
-            message = "AI planning is unavailable for that wording. Specify a metric, an aggregation, and any columns to group or filter by."
+            if error.code == "missing_api_key":
+                message = "This wording needs AI-assisted planning. Groq is not configured on the backend. You can still ask a specific question like “Count the rows” or “What is the average of [column]?”"
+            else:
+                message = "AI-assisted planning could not complete this request. Try a more specific question, such as “What is the average of [column]?”"
     else:
-        message = "I could not match that wording to a supported operation. Which metric and calculation would you like?"
+        message = "I could not match that wording to a local operation. Try naming the column and calculation, or turn on AI-assisted planning in Settings."
     return AnalyticalPlan(operation="clarify", clarification=message), "local"

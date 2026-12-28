@@ -83,6 +83,8 @@ def _history(graph, db: Session, run: WorkflowRun, version: int) -> tuple[list[d
             continue
         advanced = state.get("analytical_plan")
         plan = advanced or state.get("analysis_plan", {})
+        if not plan:
+            continue
         if advanced and not recent_analytics and state.get("terminal_status") == "completed":
             recent_analytics = {"plan": advanced, "selection": state.get("analytics_selection"),
                                 "question": state["user_question"]}

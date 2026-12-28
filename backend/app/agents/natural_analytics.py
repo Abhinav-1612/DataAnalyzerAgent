@@ -4,7 +4,7 @@ from app.core.llm.exceptions import LLMError
 from app.graph.state import WorkflowContext, WorkflowState
 from app.schemas.analytics import AnalyticalPlan
 from app.schemas.semantic import SemanticProfile
-from app.services.analytics_planning import NeedsClarification, plan_analytics
+from app.services.analytics_planning import NeedsClarification, asks_for_column_names, plan_analytics
 from app.services.analytics_results import summarize
 from app.services.dataset_storage import dataset_artifact, get_dataset
 from app.services.visualization import build_figure, select_encoding, verify_figure
@@ -19,6 +19,20 @@ CHECKS = ("columns", "grouping", "aggregation", "filters", "missing_data", "deno
 def planning(state: WorkflowState, context: WorkflowContext):
     profile = SemanticProfile.model_validate(state["semantic_metadata"])
     context.db.rollback()
+    if asks_for_column_names(state["user_question"]):
+        columns = [{"column": column.column_name, "data_type": column.data_type} for column in profile.columns]
+        if len(columns) != profile.column_count or profile.dataset_version != state["dataset_version"]:
+            raise ValueError("The column list does not match the current dataset profile.")
+        noun = "column" if len(columns) == 1 else "columns"
+        return {
+            "terminal_status": "completed",
+            "validation_result": _assessment({"columns": "passed"}, []),
+            "analytics_draft": {
+                "result_kind": "column_list",
+                "answer": f"This dataset has {len(columns)} {noun}.",
+                "results": columns,
+            },
+        }, {"operation": "list_columns", "source": "dataset_schema"}, []
     prior = state.get("previous_analytics")
     plan, source = plan_analytics(state["user_question"], profile, prior,
                                   state.get("relevant_message_history", []), context.ai, state["use_ai"])
@@ -182,8 +196,10 @@ def final_result(state: WorkflowState) -> dict:
     status = state.get("terminal_status", "completed")
     plan = AnalyticalPlan.model_validate(state["analytical_plan"]) if state.get("analytical_plan") else None
     if status == "needs_clarification":
-        return {"answer": plan.clarification, "plan": plan.model_dump(mode="json"),
-                "validation": _assessment(dict.fromkeys(CHECKS, "not_run"), [], "plan")}
+        return {"answer": plan.clarification, "plan": plan.model_dump(mode="json")}
+    draft = state.get("analytics_draft", {})
+    if status == "completed" and draft.get("result_kind") == "column_list":
+        return draft
     if status == "failed" or not state.get("validation_result", {}).get("passed"):
         errors = state.get("errors", [])
         return {"answer": errors[-1]["message"] if errors else "The analysis could not be verified.",

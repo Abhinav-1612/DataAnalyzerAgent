@@ -113,6 +113,7 @@ def test_metric_ambiguity_and_unsupported_questions(client):
         response = ask(client, url, question)
         assert response["status"] == "needs_clarification", response
         assert response["answer"] and response["results"] == []
+        assert response["validation"] is None
     assert "continuous severity" in ask(client, url, "What is the drought rate?")["answer"]
     assert ask(client, url, "What is the average drought index?")["results"][0]["value"] == pytest.approx(2.575)
     broader = upload(client)
@@ -120,6 +121,21 @@ def test_metric_ambiguity_and_unsupported_questions(client):
     assert ask(client, broader, "What is average rainfall for the West region?")["status"] == "needs_clarification"
     assert ask(client, broader, "Show the top 10")["status"] == "needs_clarification"
     assert ask(client, broader, "Show the top 10 rainfall values")["status"] == "needs_clarification"
+
+
+def test_column_list_uses_the_uploaded_schema_without_groq(client):
+    url = upload(client, b"age,sex,bmi,children,smoker,region,charges\n19,female,27.9,0,yes,southwest,16884.92\n")
+    question = "provide me all categories or columns names of this dataset"
+    result = ask(client, url, question, use_ai=True)
+    assert result["status"] == "completed", result
+    assert result["result_kind"] == "column_list"
+    assert [row["column"] for row in result["results"]] == ["age", "sex", "bmi", "children", "smoker", "region", "charges"]
+    assert result["chart"] is None and result["validation"] is None
+    assert client.get(f"{url}/{result['execution_id']}").json() == result
+    unsupported = ask(client, url, "Tell me a joke", use_ai=True)
+    assert unsupported["status"] == "needs_clarification"
+    assert "Groq is not configured" in unsupported["answer"]
+    assert unsupported["validation"] is None
 
 
 def test_query_projection_is_reused_and_category_percentage_has_an_explicit_denominator(client, monkeypatch):

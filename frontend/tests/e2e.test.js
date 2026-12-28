@@ -134,6 +134,11 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     await button('Send question').click()
     await page.locator('.js-plotly-plot .pielayer .slice').first().waitFor(timeout)
     assert.equal(await page.locator('.js-plotly-plot .pielayer .slice').count(), 3)
+    await question.fill('provide me all categories or columns names of this dataset')
+    await button('Send question').click()
+    const columns = page.getByRole('region', { name: 'Dataset columns' })
+    await columns.getByText('Rainfall_mm', { exact: true }).waitFor(timeout)
+    assert.equal(await columns.locator('tbody tr').count(), 9)
   })
 
   await step('dashboard live data, XLSX preview, errors, themes and mobile navigation', async () => {
