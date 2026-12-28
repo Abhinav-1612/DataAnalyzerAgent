@@ -67,7 +67,7 @@ Set `GROQ_API_KEY` in `backend/.env` to enable optional AI-assisted planning or 
 ## Portfolio walkthrough
 
 1. Register and upload `backend/tests/fixtures/analytics_climate.csv` from the dashboard.
-2. Explore the profile, Data Preview, Data Quality, and Semantic Insights.
+2. Review the charts that open on **Overview** after upload. They show filled and missing cells, column types, and the columns most affected by missing values. Explore Data Preview, Data Quality, and Semantic Insights for details.
 3. In **Cleaning**, select median imputation for `Sensor_Reading`. Preview and approve the change to create a new version.
 4. Open **Analyze dataset** and ask “Show the top 2 countries by average rainfall.” Inspect the table, chart, and agent activity.
 5. Ask “Now compare their rainfall” in the same conversation. Open **Analysis history** or **Reports** to revisit the result.

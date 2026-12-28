@@ -18,7 +18,7 @@ async function register(page, email) {
   assert.ok(valid, 'The registration form should accept the fixture credentials')
   const [response] = await Promise.all([
     page.waitForResponse((reply) => reply.request().method() === 'POST' && new URL(reply.url()).pathname === '/api/auth/register'),
-    page.getByRole('button', { name: 'Create account' }).click(),
+    page.getByLabel('Password', { exact: true }).press('Enter'),
   ])
   assert.equal(response.status(), 201)
   await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor(timeout)
@@ -78,6 +78,15 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     await page.waitForURL('**/datasets/*/overview', timeout)
     datasetUrl = page.url()
     await heading('Dataset file').waitFor(timeout)
+    const completeness = page.getByRole('region', { name: 'Cell completeness chart' }).locator('.js-plotly-plot')
+    await completeness.locator('.main-svg').first().waitFor(timeout)
+    assert.deepEqual(await completeness.evaluate((plot) => Array.from(plot.data[0].values)), [105, 3])
+    const types = page.getByRole('region', { name: 'Column data types chart' }).locator('.js-plotly-plot')
+    await types.locator('.main-svg').first().waitFor(timeout)
+    assert.equal(await types.evaluate((plot) => Array.from(plot.data[0].x).reduce((sum, count) => sum + count, 0)), 9)
+    const missing = page.getByRole('region', { name: 'Missing values chart' }).locator('.js-plotly-plot')
+    await missing.locator('.main-svg').first().waitFor(timeout)
+    assert.deepEqual(await missing.evaluate((plot) => Array.from(plot.data[0].customdata)), ['Sensor_Reading', 'Drought_Status'])
     await link('Data Preview').click()
     await page.getByText('Aster', { exact: true }).first().waitFor(timeout)
     await link('Column Analysis').click()
@@ -98,6 +107,8 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     await button('Preview changes').click()
     await button('Approve and apply').click()
     await page.getByText('Version 2 · Current', { exact: true }).waitFor(timeout)
+    await link('Overview').click()
+    await page.getByText('107 filled · 1 missing', { exact: true }).waitFor(timeout)
   })
 
   await step('verified Plotly result, agent trace, follow-up and report export', async () => {

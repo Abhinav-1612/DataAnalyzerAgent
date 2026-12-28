@@ -7,6 +7,7 @@ import { useWorkspace } from '../context/workspace'
 import { analysisLink, bytes, date, label, number, percent } from '../utils/format'
 import CleaningWorkspace from '../components/CleaningWorkspace'
 import DashboardCard from '../components/DashboardCard'
+import DatasetProfileCharts from '../components/DatasetProfileCharts'
 import { ColumnProfile, DatasetPreview, DataQualityPanel } from '../components/DatasetDetails'
 import { Dialog, EmptyState, ErrorState, Heading, Panel, ResourceState, StatusBadge } from '../components/UI'
 
@@ -102,7 +103,10 @@ function DatasetContent({ original, tab }) {
         <DashboardCard title="Completeness" value={percent(profile.data?.data_completeness_percentage)} note="Share of non-missing cells" icon={ShieldCheck} tone="mint" />
         <DashboardCard title="Original size" value={bytes(dataset.file_size_bytes)} note={date(dataset.uploaded_at)} icon={FileSpreadsheet} />
       </div>
-      <ResourceState resource={profile}>{(value) => <DataQualityPanel profile={value} compact />}</ResourceState>
+      <ResourceState resource={profile}>{(value) => <>
+        <DatasetProfileCharts profile={value} version={dataset.current_version} />
+        <DataQualityPanel profile={value} compact />
+      </>}</ResourceState>
       <Panel title="Dataset file"><dl className="fact-grid">
         <div><dt>Filename</dt><dd>{dataset.original_filename}</dd></div><div><dt>Uploaded</dt><dd>{date(dataset.uploaded_at)}</dd></div>
         <div><dt>Current version</dt><dd>{dataset.current_version}</dd></div>
