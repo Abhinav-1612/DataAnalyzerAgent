@@ -2,6 +2,7 @@
 
 import json
 import re
+from difflib import SequenceMatcher
 
 from app.core.llm.exceptions import LLMError
 from app.core.llm.schemas import ConversationTurn, StructuredRequest
@@ -24,11 +25,21 @@ def normalized(text: str) -> str:
 
 
 def asks_for_column_names(question: str) -> bool:
+    text = normalized(question)
+    text = re.sub(r"\b(?:colums?|colou?mns?|cloumns?|colunms?|collumns?|cols?)\b", "columns", text)
+    text = re.sub(
+        r"\b([a-z]{5,9})(?= names?\b|$)",
+        lambda match: "column" if SequenceMatcher(None, match[1], "column").ratio() >= 0.9 else match[1],
+        text,
+    )
     return bool(re.fullmatch(
-        r"(?:(?:please )?(?:list|show|give|provide|tell)(?: me)? |what are |which are )?"
-        r"(?:all )?(?:the )?(?:categories or )?(?:columns?(?: names?)?|headers?|field names?)"
-        r"(?: (?:in|of|from|for|does) (?:this |the |my |current )?(?:dataset|data|table)(?: have)?)?(?: please)?",
-        normalized(question),
+        r"(?:(?:please )?(?:list|show|give|provide|tell|summari[sz]e)(?: me)? |what (?:are|is) |which (?:are )?)?"
+        r"(?:all )?(?:the )?(?:categories or )?(?:dataset )?"
+        r"(?:columns?(?: names?)?|headers?|(?:fields?|attributes?|variables?)(?: names?))"
+        r"(?: (?:present|available))?"
+        r"(?: (?:in|of|from|for|does) (?:this |the |my |current )?(?:dataset|data|table)(?: have)?)?"
+        r"(?: (?:list|here|please|plz|pls))?",
+        text,
     ))
 
 
@@ -177,17 +188,29 @@ def requested_chart(question: str) -> str:
     return "auto"
 
 
+def asks_to_chart_result(question: str) -> bool:
+    text = normalized(question)
+    text = re.sub(
+        r"(?<=for )([a-z]+)(?= analysis$)",
+        lambda match: "prior" if SequenceMatcher(None, match[1], "prior").ratio() >= 0.72 else match[1],
+        text,
+    )
+    return bool(re.fullmatch(
+        r"(?:now )?(?:(?:please )?(?:draw|make|show|create|plot|generate|use|get|give|provide|display|render|build)(?: me)? )?(?:it (?:as|in) )?"
+        r"(?:an? |the )?(?:chart|graph|plot|"
+        r"(?:horizontal bar|bar|pie|donut|doughnut|line|area|scatter|box|histogram|heatmap|correlation heatmap)"
+        r"(?: chart| graph| plot)?)"
+        r"(?: (?:for|of|from|using|based on) (?:(?:this|that|the|my|same|previous|prior|last|above|current|given|overall|whole|entire) )*(?:analysis|results?|answer|comparison|it))?"
+        r"(?: please)?",
+        text,
+    ))
+
+
 def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -> AnalyticalPlan | None:
     """Recognize common requests. Return None when the wording needs Groq or clarification."""
     columns = public_columns(profile)
     visualization = requested_chart(question)
-    chart_only = re.fullmatch(
-        r"(?:now )?(?:(?:please )?(?:draw|make|show|create|plot|generate|use)(?: me)? )?(?:it (?:as|in) )?"
-        r"(?:an? |the )?(?:horizontal bar|bar|pie|donut|doughnut|line|area|scatter|box|histogram|heatmap|correlation heatmap)"
-        r"(?: chart| graph| plot)?(?: please)?",
-        normalized(question),
-    )
-    if chart_only and visualization != "auto":
+    if asks_to_chart_result(question):
         if not previous:
             raise NeedsClarification("What should the chart show? Name a measure and a grouping column, or ask for the count by a category.")
         return AnalyticalPlan.model_validate(previous["plan"]).model_copy(update={"visualization": visualization})
@@ -332,7 +355,7 @@ def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -
     grouping = bool(re.search(r"\b(by|across|per|each|which|compare)\b", text) or rank_words)
     groups = [name for name in group_candidates if columns[name].role != "date_time" or visualization == "heatmap"] if grouping else []
     groups = [name for name in groups if columns[name].role != "boolean" or re.search(
-        rf"\b(?:by|across|per|each)\s+{re.escape(normalized(name))}\b", text,
+        rf"\b(?:by|across|per|each|which|compare)\s+(?:the\s+)?{re.escape(normalized(name))}\b", text,
     )]
     metric = ""
     positive = ""

@@ -102,6 +102,8 @@ def _draft(plan: AnalyticalPlan, state: WorkflowState) -> dict:
     )})
     draft = summarize(visible_plan, state["analytics_result"], figure.get("data", []) if isinstance(figure, dict) else [],
                       state.get("analytics_assumptions", []))
+    if (state.get("previous_analytics") or {}).get("from_dataset_history"):
+        draft["assumptions"].append("This chart request uses the latest completed analysis for this dataset version.")
     if state.get("analytics_chart_note"):
         draft["limitations"] = [*draft["limitations"], state["analytics_chart_note"]]
         draft["chart_note"] = state["analytics_chart_note"]

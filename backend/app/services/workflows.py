@@ -17,6 +17,7 @@ from app.graph.workflow import compile_workflow
 from app.models import AnalyticsJob, Conversation, Dataset, WorkflowRun
 from app.schemas.workflow import AgentEvent, WorkflowRequest, WorkflowResume, WorkflowSnapshot
 from app.services.ai_tasks import AITasks
+from app.services.analytics_planning import asks_to_chart_result
 
 class WorkflowNotFound(LookupError):
     pass
@@ -65,7 +66,7 @@ def _config(workflow_id: str) -> dict:
     return {"configurable": {"thread_id": workflow_id}, "recursion_limit": 24}
 
 
-def _history(graph, db: Session, run: WorkflowRun, version: int) -> tuple[list[dict[str, str]], dict]:
+def _history(graph, db: Session, run: WorkflowRun, version: int, *, find_dataset_analysis=False) -> tuple[list[dict[str, str]], dict]:
     if run.conversation_id is None:
         return [], {}
     previous = db.scalars(
@@ -98,6 +99,20 @@ def _history(graph, db: Session, run: WorkflowRun, version: int) -> tuple[list[d
                           {"role": "assistant", "content": assistant[:1000]}])
         if len(turns) == 2:
             break
+    if find_dataset_analysis and not recent_analytics:
+        dataset_runs = db.scalars(select(WorkflowRun).where(
+            WorkflowRun.dataset_pk == run.dataset_pk, WorkflowRun.task == "analytics",
+            WorkflowRun.id != run.id, WorkflowRun.conversation_id != run.conversation_id,
+        ).order_by(WorkflowRun.created_at.desc(), WorkflowRun.id.desc()).limit(20))
+        for entry in dataset_runs:
+            state = graph.get_state(_config(entry.id)).values
+            if (state.get("terminal_status") == "completed" and state.get("dataset_version") == version
+                    and state.get("analytical_plan")):
+                recent_analytics = {
+                    "plan": state["analytical_plan"], "selection": state.get("analytics_selection"),
+                    "question": state.get("user_question", ""), "from_dataset_history": True,
+                }
+                break
     return [message for pair in reversed(turns) for message in pair], recent_analytics
 
 
@@ -168,7 +183,10 @@ def reserve_workflow(dataset: Dataset, db: Session, request: WorkflowRequest, *,
 
 def _invoke_initial(graph, dataset: Dataset, db: Session, root: Path, ai: AITasks,
                     request: WorkflowRequest, run: WorkflowRun) -> WorkflowSnapshot:
-    history, previous = _history(graph, db, run, dataset.current_version)
+    history, previous = _history(
+        graph, db, run, dataset.current_version,
+        find_dataset_analysis=request.task == "analytics" and asks_to_chart_result(request.question or ""),
+    )
     state: WorkflowState = {
         "workflow_id": run.id, "task": request.task, "dataset_id": dataset.dataset_id,
         "dataset_version": dataset.current_version, "original_dataset_path": dataset.original_file_reference,

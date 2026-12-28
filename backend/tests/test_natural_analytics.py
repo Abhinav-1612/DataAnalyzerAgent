@@ -135,10 +135,33 @@ def test_column_list_uses_the_uploaded_schema_without_groq(client):
     singular = ask(client, url, "what are the columns name", use_ai=True)
     assert singular["result_kind"] == "column_list"
     assert singular["results"] == result["results"]
+    typo = ask(client, url, "what are the coloumn name present", use_ai=True)
+    assert typo["results"] == result["results"]
+    summary = ask(client, url, "summarise the collumn", use_ai=True)
+    assert summary["results"] == result["results"]
     unsupported = ask(client, url, "Tell me a joke", use_ai=True)
     assert unsupported["status"] == "needs_clarification"
     assert "Groq is not configured" in unsupported["answer"]
     assert unsupported["validation"] is None
+
+
+def test_rank_a_named_boolean_group_and_chart_the_previous_result(client):
+    url = upload(client, b"age,smoker,charges\n20,yes,100\n40,yes,300\n19,no,90\n21,no,110\n")
+    comparison = ask(client, url, "Which smoker group has the highest average age?", visualization="table")
+    assert comparison["status"] == "completed", comparison
+    assert comparison["plan"]["group_by"] == ["smoker"]
+    assert comparison["results"][0]["value"] == 30
+    assert comparison["chart"] is None
+    chart = ask(client, url, "Show the chart for this analysis", conversation_id=comparison["conversation_id"])
+    assert chart["status"] == "completed", chart
+    assert chart["results"] == comparison["results"]
+    assert chart["chart"]["kind"] == "bar"
+    fresh = ask(client, url, "Create the chart for priper analysis")
+    assert fresh["results"] == comparison["results"]
+    assert fresh["chart"]["kind"] == "bar"
+    assert any("latest completed analysis" in note for note in fresh["assumptions"])
+    unrelated = ask(client, upload(client), "Show the chart for this analysis")
+    assert unrelated["status"] == "needs_clarification"
 
 
 def test_query_projection_is_reused_and_category_percentage_has_an_explicit_denominator(client, monkeypatch):
