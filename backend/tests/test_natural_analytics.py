@@ -139,10 +139,39 @@ def test_column_list_uses_the_uploaded_schema_without_groq(client):
     assert typo["results"] == result["results"]
     summary = ask(client, url, "summarise the collumn", use_ai=True)
     assert summary["results"] == result["results"]
+    for wording in (
+        "Can you name the columns?",
+        "Can u name the columns name?",
+        "Can you list all columns?",
+        "Can you list the column names?",
+        "Tell me the column names.",
+        "What columns are present?",
+        "Show me the headers.",
+        "Name all the fields.",
+        "Which attributes are available?",
+        "What data fields does this dataset contain?",
+    ):
+        names = ask(client, url, wording, use_ai=True)
+        assert names["status"] == "completed", names
+        assert names["result_kind"] == "column_list"
+        assert names["results"] == result["results"]
+        assert names["chart"] is None
+    assert ask(client, url, "What columns are missing the most values?")["result_kind"] == "analysis"
     unsupported = ask(client, url, "Tell me a joke", use_ai=True)
     assert unsupported["status"] == "needs_clarification"
     assert "Groq is not configured" in unsupported["answer"]
     assert unsupported["validation"] is None
+
+
+def test_median_income_resolves_the_lpa_unit_without_groq(client):
+    url = upload(client, b"age,income_lpa,city\n18,5,Pune\n32,10,Delhi\n47,50,Mumbai\n")
+    result = ask(client, url, "What is the median income?", use_ai=False)
+    assert result["status"] == "completed", result
+    assert result["plan"]["metric"] == "income_lpa"
+    assert result["plan"]["aggregation"] == "median"
+    assert result["results"][0]["value"] == 10
+    assert "income_lpa" in result["answer"]
+    assert result["chart"] is None
 
 
 def test_column_count_row_count_and_numerical_summary_without_groq(client):
@@ -273,6 +302,36 @@ def test_insurance_share_chart_and_smoker_comparison(client):
     assert comparison["status"] == "completed", comparison
     assert [row["groups"] for row in comparison["results"]] == [[False], [True]]
     assert [row["value"] for row in comparison["results"]] == pytest.approx([1760, 5071.428571428572])
+
+
+def test_unresolved_column_can_use_groq_and_recover_from_an_invalid_primary_plan(client):
+    models = []
+    plan = AnalyticalPlan(operation="distribution", metric="Rainfall_mm")
+
+    def provider_response(request):
+        model = json.loads(request.content)["model"]
+        models.append(model)
+        if model == "configured/primary":
+            return completion(model, {"unexpected": True})
+        return completion(model, plan.model_dump(mode="json"))
+
+    tasks = AITasks(GroqProvider(
+        Settings(_env_file=None, groq_api_key="mock", groq_model="configured/primary",
+                 groq_fallback_model="configured/fallback", groq_fallback_enabled=True),
+        transport=httpx.MockTransport(provider_response),
+    ))
+    app.dependency_overrides[get_ai_tasks] = lambda: tasks
+    url = upload(client, b"Rainfall_mm,Region\n10,North\n20,South\n30,East\n")
+    question = "Show the distribution of precipitation."
+    offline = ask(client, url, question, use_ai=False)
+    assert offline["status"] == "needs_clarification"
+    assert models == []
+    result = ask(client, url, question, use_ai=True)
+    assert result["status"] == "completed", result
+    assert result["plan"]["metric"] == "Rainfall_mm"
+    assert result["chart"]["kind"] == "histogram"
+    assert result["validation"]["passed"]
+    assert models == ["configured/primary", "configured/fallback"]
 
 
 def test_groq_plan_is_validated_and_cannot_read_sensitive_columns_or_change_metric_definition(client):

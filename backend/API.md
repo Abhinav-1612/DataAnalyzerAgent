@@ -304,7 +304,7 @@ The POST routes accept an empty body. They return the dataset version, validated
 
 The request budget uses `GROQ_MAX_PROMPT_CHARS`, `GROQ_HISTORY_TURNS`, and `GROQ_MAX_OUTPUT_TOKENS`. `GROQ_TEMPERATURE` and `GROQ_TIMEOUT_SECONDS` apply to each model attempt. `GROQ_MAX_RETRIES` and `GROQ_MAX_RETRY_DELAY_SECONDS` limit retries per model. Short rate limits honor `Retry-After` when present. Daily quota exhaustion and delays exceeding the configured cap end the request promptly. Limits come from [Groq account settings and response headers](https://console.groq.com/docs/rate-limits).
 
-With `GROQ_FALLBACK_ENABLED=true`, the provider tries the configured alternate at most once per request after the primary model is unavailable or exhausts its timeout or transient error retry budget. It does not switch models for rate limits, invalid credentials, or invalid structured output. AI routes return a safe error code and message when no result is available. Dataset, preview, profiling, cleaning, and deterministic semantic routes work with an empty key.
+With `GROQ_FALLBACK_ENABLED=true`, the provider tries the configured alternate at most once per request after the primary model is unavailable or exhausts its timeout or transient error retry budget. Query planning can also use the alternate when the primary returns an invalid structured plan. Rate limits and invalid credentials stop model switching. AI routes return a safe error code and message when no result is available. Dataset, preview, profiling, cleaning, and deterministic semantic routes work with an empty key.
 
 ### Live smoke test
 

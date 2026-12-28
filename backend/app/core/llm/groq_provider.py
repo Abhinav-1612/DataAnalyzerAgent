@@ -299,8 +299,10 @@ class GroqProvider:
         try:
             return self._run_model(request, output, model, messages, max_tokens)
         except LLMError as error:
+            plan_rejected = request.task == "query_plan" and error.code == "invalid_output"
             if (request.model != "primary" or not self.settings.groq_fallback_enabled
-                    or not fallback or fallback == model or error.code not in _allow_fallback):
+                    or not fallback or fallback == model
+                    or (error.code not in _allow_fallback and not plan_rejected)):
                 raise
             result = self._run_model(request, output, fallback, messages, max_tokens)
             return result.model_copy(update={"fallback_reason": error.code})

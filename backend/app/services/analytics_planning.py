@@ -12,12 +12,16 @@ from app.schemas.semantic import SemanticColumn, SemanticProfile
 from app.services.ai_tasks import AITasks
 
 DIMENSIONS = {"categorical_dimension", "geographic_dimension", "boolean", "date_time"}
-UNIT_SUFFIXES = {"mm", "cm", "kg", "km", "usd", "eur", "inr", "c", "f", "mg", "pct"}
+UNIT_SUFFIXES = {"mm", "cm", "kg", "km", "usd", "eur", "inr", "lpa", "c", "f", "mg", "pct"}
 CONCEPT_SUFFIXES = {"status", "indicator", "flag", "index", "score", "severity", "value", "amount"}
 
 
 class NeedsClarification(ValueError):
     """The request lacks a supported, unambiguous analytical definition."""
+
+
+class NeedsColumnResolution(NeedsClarification):
+    """A column reference could not be matched by the local planner."""
 
 
 def normalized(text: str) -> str:
@@ -33,11 +37,13 @@ def asks_for_column_names(question: str) -> bool:
         text,
     )
     return bool(re.fullmatch(
-        r"(?:(?:please )?(?:list|show|give|provide|tell|summari[sz]e)(?: me)? |what (?:are|is) |which (?:are )?)?"
-        r"(?:all )?(?:the )?(?:categories or )?(?:dataset )?"
-        r"(?:columns?(?: names?)?|headers?|(?:fields?|attributes?|variables?)(?: names?))"
-        r"(?: (?:present|available))?"
-        r"(?: (?:in|of|from|for|does) (?:this |the |my |current )?(?:dataset|data|table)(?: have)?)?"
+        r"(?:(?:can|could|would|will) (?:you|u) )?(?:please )?"
+        r"(?:(?:list|name|show|give|provide|tell|summari[sz]e)(?: me)? |(?:what|which)(?: (?:are|is))? )?"
+        r"(?:all )?(?:the )?(?:categories or )?(?:dataset |data )?"
+        r"(?:names? of (?:the )?)?(?:columns?|headers?|fields?|attributes?|variables?)(?: names?)?"
+        r"(?: (?:are )?(?:present|available|included|there))?"
+        r"(?: (?:(?:in|of|from|for) (?:this |the |my |current )?(?:dataset|data|table|file)"
+        r"|does (?:this |the |my |current )?(?:dataset|data|table|file) (?:have|contain|include)))?"
         r"(?: (?:list|here|please|plz|pls))?",
         text,
     ))
@@ -150,7 +156,9 @@ def _filters(question: str, columns: dict[str, SemanticColumn]) -> tuple[str, li
             return None
         name, operator, value = match.groups()
         candidates = [column for column in columns if normalized(name) in aliases(column)]
-        if len(candidates) != 1:
+        if not candidates:
+            raise NeedsColumnResolution("Which dataset column should the filter use?")
+        if len(candidates) > 1:
             raise NeedsClarification("Which dataset column should the filter use?")
         if (value.startswith(("'", '"')) and value[-1:] == value[:1]):
             value = value[1:-1]
@@ -358,7 +366,7 @@ def local_plan(question: str, profile: SemanticProfile, previous: dict | None) -
     if visualization == "box" or re.search(r"\b(distributions?|histogram|outliers?|unusual|anomal\w*)\b", text):
         metric = _one(body, measures, "numerical measure")
         if not metric:
-            raise NeedsClarification("Which numerical measure should I inspect?")
+            raise NeedsColumnResolution("Which numerical measure should I inspect?")
         outlier = bool(re.search(r"\b(outliers?|unusual|anomal\w*)\b", text))
         bins = re.search(r"\b(\d+) bins\b", text)
         if bins and not 2 <= int(bins[1]) <= 30:
@@ -467,8 +475,12 @@ def plan_analytics(question: str, profile: SemanticProfile, previous: dict | Non
         prior = AnalyticalPlan.model_validate(previous["plan"])
         if not prior.use_previous_selection:
             return prior, "previous_verified_plan"
+    unresolved = None
     try:
         candidate = local_plan(question, profile, previous)
+    except NeedsColumnResolution as error:
+        candidate = None
+        unresolved = str(error)
     except NeedsClarification as error:
         return AnalyticalPlan(operation="clarify", clarification=str(error)[:500]), "local"
     if candidate is not None:
@@ -493,9 +505,10 @@ def plan_analytics(question: str, profile: SemanticProfile, previous: dict | Non
                 "one metric and one grouping dimension when asked to test two group means. Set significance true "
                 "only when requesting inference for a single correlation or Welch test. "
                 "Clarify when a metric, filter, denominator or operation is ambiguous. "
-                "Filters are ANDed. Use empty strings or arrays for unused "
-                "columns and filters, none for unused aggregation, time grain or sort direction, auto for default "
-                "output and visualization, neither for default split inclusion, and 10 for a default limit or bin count. "
+                "Filters are ANDed. Use empty strings or arrays for unused columns and filters. "
+                "Use an empty clarification string for executable plans. Use group and none for unused sorting, "
+                "none for unused aggregation or time grain, auto for output and visualization, "
+                "neither for unused split inclusion, and 10 for default limit and bins. "
                 "The default outlier method is iqr with threshold 1.5."
             ),
             context=json.dumps({
@@ -541,7 +554,9 @@ def plan_analytics(question: str, profile: SemanticProfile, previous: dict | Non
             if error.code == "missing_api_key":
                 message = "This wording needs AI-assisted planning. Groq is not configured on the backend. You can still ask a specific question like “Count the rows” or “What is the average of [column]?”"
             else:
-                message = "AI-assisted planning could not complete this request. Try a more specific question, such as “What is the average of [column]?”"
+                message = f"{error} {unresolved or 'Try specifying the calculation and exact column name.'}"
+    elif unresolved:
+        message = unresolved
     else:
         message = "I could not match that wording to a local operation. Try naming the column and calculation, or turn on AI-assisted planning in Settings."
     return AnalyticalPlan(operation="clarify", clarification=message), "local"
