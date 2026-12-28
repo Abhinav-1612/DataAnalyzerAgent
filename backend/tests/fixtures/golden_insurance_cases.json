@@ -3,15 +3,17 @@
   "cleaned_profile": {"row_count": 12, "column_count": 7, "missing_value_count": 1, "duplicate_row_count": 0},
   "cases": [
     {"id": "columns", "question": "What are the coloumn name present?", "groups": ["policy_id", "region", "age", "smoker", "charges", "claims", "premium"], "kind": "column_list", "chart": null},
-    {"id": "row-count", "question": "Count records", "operation": "aggregate", "aggregation": "count_rows", "values": [13], "chart": {"kind": "indicator", "values": [13]}},
-    {"id": "unique-policies", "question": "How many distinct policy IDs?", "operation": "aggregate", "metric": "policy_id", "aggregation": "count_distinct", "values": [12], "chart": {"kind": "indicator", "values": [12]}},
-    {"id": "charges-total", "question": "What is the total charges?", "operation": "aggregate", "metric": "charges", "aggregation": "sum", "values": [44300], "observations": [12], "chart": {"kind": "indicator", "values": [44300]}},
-    {"id": "charges-average", "question": "What is the average of charges?", "operation": "aggregate", "metric": "charges", "aggregation": "mean", "values": [3691.666666666667], "observations": [12], "chart": {"kind": "indicator", "values": [3691.666666666667]}},
-    {"id": "east-average", "question": "What is the average charges where region equals East?", "operation": "aggregate", "metric": "charges", "aggregation": "mean", "values": [2500], "observations": [2], "chart": {"kind": "indicator", "values": [2500]}},
-    {"id": "age-filter", "question": "How many records where age >= 50?", "operation": "aggregate", "aggregation": "count_rows", "values": [4], "chart": {"kind": "indicator", "values": [4]}},
+    {"id": "column-count", "question": "How many columns are there?", "kind": "column_count", "expected_answer": "This dataset has 7 columns.", "chart": null},
+    {"id": "numeric-summary", "question": "Give me a complete statistical summary of the numerical columns.", "kind": "numeric_summary", "summary_columns": {"charges": {"count": 12, "missing": 1, "mean": 3691.666666666667, "min": 1000, "max": 7000}}, "chart": null},
+    {"id": "row-count", "question": "Count records", "operation": "aggregate", "aggregation": "count_rows", "values": [13], "chart": null},
+    {"id": "unique-policies", "question": "How many distinct policy IDs?", "operation": "aggregate", "metric": "policy_id", "aggregation": "count_distinct", "values": [12], "chart": null},
+    {"id": "charges-total", "question": "What is the total charges?", "operation": "aggregate", "metric": "charges", "aggregation": "sum", "values": [44300], "observations": [12], "chart": null},
+    {"id": "charges-average", "question": "What is the average of charges?", "operation": "aggregate", "metric": "charges", "aggregation": "mean", "values": [3691.666666666667], "observations": [12], "chart": null},
+    {"id": "east-average", "question": "What is the average charges where region equals East?", "operation": "aggregate", "metric": "charges", "aggregation": "mean", "values": [2500], "observations": [2], "chart": null},
+    {"id": "age-filter", "question": "How many records where age >= 50?", "operation": "aggregate", "aggregation": "count_rows", "values": [4], "chart": null},
     {"id": "smoker-count", "question": "Count records by smoker", "operation": "group_aggregate", "aggregation": "count_rows", "groups": [false, true], "values": [6, 7], "chart": {"kind": "bar", "values": [6, 7]}},
     {"id": "smoker-rank", "question": "Which smoker group has the highest average age?", "operation": "group_aggregate", "metric": "age", "aggregation": "mean", "groups": [true], "values": [46.42857142857143], "observations": [7], "chart": {"kind": "bar", "values": [46.42857142857143]}},
-    {"id": "smoker-rate", "question": "What is the smoker rate?", "operation": "aggregate", "metric": "smoker", "aggregation": "percentage", "values": [53.84615384615385], "denominators": [13], "chart": {"kind": "indicator", "values": [53.84615384615385]}},
+    {"id": "smoker-rate", "question": "What is the smoker rate?", "operation": "aggregate", "metric": "smoker", "aggregation": "percentage", "values": [53.84615384615385], "denominators": [13], "chart": null},
     {"id": "region-mean", "question": "Show average charges by region as a bar graph", "operation": "group_aggregate", "metric": "charges", "aggregation": "mean", "groups": ["East", "North", "South", "West"], "values": [2500, 2000, 3833.3333333333335, 5450], "observations": [2, 3, 3, 4], "chart": {"kind": "bar", "values": [2500, 2000, 3833.3333333333335, 5450]}},
     {"id": "region-pie", "question": "Draw a pie chart of regions", "visualization": "bar", "operation": "group_aggregate", "aggregation": "count_rows", "groups": ["East", "North", "South", "West"], "values": [3, 3, 3, 4], "chart": {"kind": "pie", "values": [3, 3, 3, 4]}},
     {"id": "share-chart", "question": "Draw a pie chart of the share of records by region", "operation": "group_aggregate", "aggregation": "count_rows", "groups": ["East", "North", "South", "West"], "values": [3, 3, 3, 4], "chart": {"kind": "pie", "values": [3, 3, 3, 4]}},
@@ -22,6 +24,6 @@
     {"id": "invalid-pie", "question": "Compare average charges by region", "visualization": "pie", "operation": "group_aggregate", "metric": "charges", "aggregation": "mean", "groups": ["East", "North", "South", "West"], "values": [2500, 2000, 3833.3333333333335, 5450], "chart": {"kind": "bar", "values": [2500, 2000, 3833.3333333333335, 5450]}, "chart_note_contains": "part-to-whole"},
     {"id": "unsupported-forecast", "question": "Forecast insurance charges in 2030", "status": "needs_clarification", "chart": null, "no_rows": true},
     {"id": "ambiguous-rate", "question": "What is the charges rate?", "status": "needs_clarification", "chart": null, "no_rows": true},
-    {"id": "cleaned-total", "question": "What is the total charges?", "version": 2, "operation": "aggregate", "metric": "charges", "aggregation": "sum", "values": [37300], "observations": [11], "chart": {"kind": "indicator", "values": [37300]}}
+    {"id": "cleaned-total", "question": "What is the total charges?", "version": 2, "operation": "aggregate", "metric": "charges", "aggregation": "sum", "values": [37300], "observations": [11], "chart": null}
   ]
 }

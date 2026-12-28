@@ -115,7 +115,11 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
             answer = "No matching observations support the requested metric."
         elif not result["group_by"]:
             value = _format(usable[0]["value"]) + ("%" if plan.aggregation == "percentage" else "")
-            answer = f"The {plan.aggregation.replace('_', ' ')}{f' for {plan.metric}' if plan.metric else ''} is {value}."
+            if plan.aggregation == "count_rows":
+                noun = "record" if usable[0]["value"] == 1 else "records"
+                answer = f"Counted {value} {noun}."
+            else:
+                answer = f"The {plan.aggregation.replace('_', ' ')}{f' for {plan.metric}' if plan.metric else ''} is {value}."
         else:
             first = usable[0]
             suffix = "%" if plan.aggregation == "percentage" else ""

@@ -5,7 +5,10 @@ import ResultTable from './ResultTable'
 import { StatusBadge } from './UI'
 
 export default function AnalysisResult({ result, report = false }) {
-  const resultsTitle = result.result_kind === 'column_list' ? 'Dataset columns' : 'Numerical results'
+  const titles = { column_list: 'Dataset columns', numeric_summary: 'Numerical summary' }
+  const resultsTitle = titles[result.result_kind] || 'Numerical results'
+  const chart = result.chart?.kind === 'indicator' ? null : result.chart
+  const compact = !chart && result.plan?.operation === 'aggregate' && !result.plan.group_by?.length && result.results?.length === 1
   const sections = [
     ['Important findings', result.insights],
     ['Assumptions', result.assumptions],
@@ -19,9 +22,9 @@ export default function AnalysisResult({ result, report = false }) {
     </div>
     <p className="result-answer">{result.answer}</p>
     {result.metric_definition && <div className="metric-definition"><strong>Metric definition</strong><p>{result.metric_definition}</p></div>}
-    <ChartRenderer chart={result.chart} execution={result.execution_id} />
+    <ChartRenderer chart={chart} execution={result.execution_id} />
     {result.chart_note && <p className="muted">{result.chart_note}</p>}
-    {result.results?.length > 0 && <details className="result-details" open><summary>{resultsTitle}</summary><ResultTable rows={result.results} caption={resultsTitle} /></details>}
+    {result.results?.length > 0 && <details className="result-details" open={!compact}><summary>{resultsTitle}</summary><ResultTable rows={result.results} caption={resultsTitle} /></details>}
     {sections.map(([title, items]) => <details className="result-details" key={title}><summary>{title}</summary>
       <ul>{items.map((item, index) => <li key={index}>{item}</li>)}</ul>
     </details>)}

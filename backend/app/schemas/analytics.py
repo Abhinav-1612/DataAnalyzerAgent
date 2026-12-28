@@ -92,7 +92,7 @@ class AnalyticsRequest(BaseModel):
 
 
 class AnalyticsResponse(BaseModel):
-    result_kind: Literal["analysis", "column_list"] = "analysis"
+    result_kind: Literal["analysis", "column_list", "column_count", "numeric_summary"] = "analysis"
     execution_id: UUID
     dataset_id: UUID
     dataset_version: int

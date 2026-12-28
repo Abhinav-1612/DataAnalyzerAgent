@@ -43,6 +43,26 @@ def asks_for_column_names(question: str) -> bool:
     ))
 
 
+def asks_for_column_count(question: str) -> bool:
+    return bool(re.fullmatch(
+        r"(?:(?:please )?(?:tell|give|show)(?: me)? )?"
+        r"(?:how many (?:columns?|fields?)(?: are there| does (?:this|the|my) dataset have)?"
+        r"|(?:the )?(?:total |number of )?(?:column count|number of columns?)|count (?:the )?columns?)"
+        r"(?: (?:are )?in (?:this|the|my) (?:dataset|file|table))?",
+        normalized(question),
+    ))
+
+
+def asks_for_numeric_summary(question: str) -> bool:
+    return bool(re.fullmatch(
+        r"(?:(?:give|show|provide)(?: me)? )?(?:a |the )?(?:complete |full |detailed )?"
+        r"(?:statistical summary|descriptive statistics|summary statistics)"
+        r"(?: (?:of|for) (?:all |the )*(?:numeric|numerical) (?:columns|fields|variables))?"
+        r"(?: (?:in|of) (?:this|the|my) dataset)?",
+        normalized(question),
+    ))
+
+
 def public_columns(profile: SemanticProfile) -> dict[str, SemanticColumn]:
     return {
         item.column_name: item for item in profile.columns
@@ -468,11 +488,12 @@ def plan_analytics(question: str, profile: SemanticProfile, previous: dict | Non
                 "For a chart of category frequencies, group row counts by the category. "
                 "For percentage use a boolean indicator, or an explicit positive category. "
                 "Never treat a severity index as binary. Set use_previous_selection for references to prior grouped results. "
-                "Use time_series for trends, period_comparison for split periods, and clarify when a metric, filter, "
+                "Use time_series for trends and period_comparison for split periods. "
                 "Use correlation_matrix with 2–8 correlation_columns for an association matrix. Use welch_test with "
                 "one metric and one grouping dimension when asked to test two group means. Set significance true "
                 "only when requesting inference for a single correlation or Welch test. "
-                "denominator or operation is ambiguous. Filters are ANDed. Use empty strings or arrays for unused "
+                "Clarify when a metric, filter, denominator or operation is ambiguous. "
+                "Filters are ANDed. Use empty strings or arrays for unused "
                 "columns and filters, none for unused aggregation, time grain or sort direction, auto for default "
                 "output and visualization, neither for default split inclusion, and 10 for a default limit or bin count. "
                 "The default outlier method is iqr with threshold 1.5."
@@ -486,12 +507,32 @@ def plan_analytics(question: str, profile: SemanticProfile, previous: dict | Non
         )
         try:
             response = ai.provider.generate(request, GroqAnalyticalPlan)
-            rate_requested = bool(re.search(r"\b(rate|rates|percent|percentage|share|proportion)\b", normalized(question)))
-            if rate_requested and response.data.operation not in {"clarify", "missingness"} and response.data.aggregation != "percentage":
+            plan = response.data
+            if plan.operation == "clarify":
+                return plan, response.model
+            wording = normalized(question)
+            if (re.search(r"\b(rate|rates|percent|percentage|share|proportion)\b", wording)
+                    and plan.operation != "missingness" and plan.aggregation != "percentage"):
                 return AnalyticalPlan(operation="clarify", clarification=(
                     "Which indicator or positive category defines the percentage? A continuous value alone does not specify an event or denominator."
                 )), "local_validation"
-            return response.data, response.model
+            if re.search(r"\b(?:where|filtered to)\b", wording) and not plan.filters:
+                return AnalyticalPlan(operation="clarify", clarification=(
+                    "I could not verify the requested filter. Which column, comparison and value should I use?"
+                )), "local_validation"
+            if plan.operation in {"aggregate", "group_aggregate", "period_comparison", "time_series"}:
+                requested = {
+                    name for name, pattern in {
+                        "mean": r"\b(?:mean|average|avg)\b",
+                        "median": r"\bmedian\b",
+                        "sum": r"\bsum\b",
+                    }.items() if re.search(pattern, wording)
+                }
+                if requested and requested != {plan.aggregation}:
+                    return AnalyticalPlan(operation="clarify", clarification=(
+                        "I could not verify that the plan uses the requested statistic. Specify one calculation per question and name its column."
+                    )), "local_validation"
+            return plan, response.model
         except LLMError as error:
             if error.code not in {"missing_api_key", "rate_limited", "daily_quota_exhausted", "timeout", "unavailable",
                                   "model_unavailable", "invalid_credentials", "invalid_output", "unsupported_request",

@@ -4,7 +4,10 @@ from app.core.llm.exceptions import LLMError
 from app.graph.state import WorkflowContext, WorkflowState
 from app.schemas.analytics import AnalyticalPlan
 from app.schemas.semantic import SemanticProfile
-from app.services.analytics_planning import NeedsClarification, asks_for_column_names, plan_analytics, requested_chart
+from app.services.analytics_planning import (
+    NeedsClarification, asks_for_column_count, asks_for_column_names, asks_for_numeric_summary,
+    plan_analytics, requested_chart,
+)
 from app.services.analytics_results import summarize
 from app.services.dataset_storage import dataset_artifact, get_dataset
 from app.services.visualization import build_figure, select_encoding, verify_figure
@@ -19,7 +22,9 @@ CHECKS = ("columns", "grouping", "aggregation", "filters", "missing_data", "deno
 def planning(state: WorkflowState, context: WorkflowContext):
     profile = SemanticProfile.model_validate(state["semantic_metadata"])
     context.db.rollback()
-    if asks_for_column_names(state["user_question"]):
+    question = state["user_question"]
+    column_count = asks_for_column_count(question)
+    if column_count or asks_for_column_names(question):
         columns = [{"column": column.column_name, "data_type": column.data_type} for column in profile.columns]
         if len(columns) != profile.column_count or profile.dataset_version != state["dataset_version"]:
             raise ValueError("The column list does not match the current dataset profile.")
@@ -28,11 +33,34 @@ def planning(state: WorkflowState, context: WorkflowContext):
             "terminal_status": "completed",
             "validation_result": _assessment({"columns": "passed"}, []),
             "analytics_draft": {
-                "result_kind": "column_list",
+                "result_kind": "column_count" if column_count else "column_list",
                 "answer": f"This dataset has {len(columns)} {noun}.",
-                "results": columns,
+                "results": [] if column_count else columns,
             },
         }, {"operation": "list_columns", "source": "dataset_schema"}, []
+    if asks_for_numeric_summary(question):
+        dataset = get_dataset(context.db, state["dataset_id"], context.owner_id)
+        path = dataset_artifact(dataset, context.storage_root, state["cleaned_dataset_path"])
+        context.db.rollback()
+        try:
+            summary = tools.numerical_summary(path)
+        except NeedsClarification as error:
+            clarification = AnalyticalPlan(operation="clarify", clarification=str(error))
+            return {"terminal_status": "needs_clarification", "analytical_plan": clarification.model_dump(mode="json")}, {
+                "operation": "numeric_summary",
+            }, []
+        count = len(summary)
+        return {
+            "terminal_status": "completed",
+            "validation_result": _assessment({"columns": "passed"}, []),
+            "analytics_draft": {
+                "result_kind": "numeric_summary",
+                "answer": f"Numerical summary for {count} {'column' if count == 1 else 'columns'}." if count
+                else "This dataset has no numerical columns to summarize.",
+                "metric_definition": "Statistics use finite numeric values. Standard deviation uses the sample formula." if count else "",
+                "results": summary,
+            },
+        }, {"operation": "numeric_summary", "source": "dataset_artifact"}, []
     prior = state.get("previous_analytics")
     plan, source = plan_analytics(state["user_question"], profile, prior,
                                   state.get("relevant_message_history", []), context.ai, state["use_ai"])
@@ -108,7 +136,9 @@ def _draft(plan: AnalyticalPlan, state: WorkflowState) -> dict:
         draft["limitations"] = [*draft["limitations"], state["analytics_chart_note"]]
         draft["chart_note"] = state["analytics_chart_note"]
     elif not figure and state.get("visualize") and plan.visualization not in {"auto", "none", "table"}:
-        draft["chart_note"] = "There are no suitable values to plot for the requested chart."
+        draft["chart_note"] = "Choose a grouping column or ask for a distribution to plot more detail." if (
+            plan.operation == "aggregate" and not plan.group_by and draft["results"]
+        ) else "There are no suitable values to plot for the requested chart."
     if "visualization" in state.get("repair_history", []):
         draft["limitations"] = [*draft["limitations"], "The chart was rebuilt using automatic selection."]
     return draft
@@ -207,7 +237,7 @@ def final_result(state: WorkflowState) -> dict:
     if status == "needs_clarification":
         return {"answer": plan.clarification, "plan": plan.model_dump(mode="json")}
     draft = state.get("analytics_draft", {})
-    if status == "completed" and draft.get("result_kind") == "column_list":
+    if status == "completed" and draft.get("result_kind") in {"column_list", "column_count", "numeric_summary"}:
         return draft
     if status == "failed" or not state.get("validation_result", {}).get("passed"):
         errors = state.get("errors", [])

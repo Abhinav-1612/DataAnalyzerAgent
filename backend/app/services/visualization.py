@@ -114,8 +114,7 @@ def _aggregate(plan, result, preference):
         if preference in {"bar", "horizontal_bar"}:
             return _bar([title], [numeric[0]["value"] * scale], [numeric[0]["observations"]],
                         title, "Measure", title, preference, suffix)
-        return Encoding("indicator", [{"type": "indicator", "mode": "number", "value": numeric[0]["value"] * scale}],
-                        title, suffix=suffix)
+        return None
     if preference == "heatmap" and len(groups) == 2:
         x = list(dict.fromkeys(row["groups"][0] for row in rows))
         y = list(dict.fromkeys(row["groups"][1] for row in rows))

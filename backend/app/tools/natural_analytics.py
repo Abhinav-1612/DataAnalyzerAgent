@@ -10,6 +10,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
+import pyarrow.types as arrow_types
 
 from app.config import settings
 from app.schemas.ai import PlanFilter, QueryPlan
@@ -165,6 +166,35 @@ def _load(path: Path, names: list[str]) -> tuple[pd.DataFrame, int]:
         if projected_bytes > MAX_PROJECTED_BYTES:
             raise AnalysisError("This projection exceeds the analytical memory budget. Select fewer columns.")
         return (parquet.read(columns=names).to_pandas() if names else pd.DataFrame(index=range(size))), size
+
+
+def numerical_summary(path: Path) -> list[dict]:
+    with pq.ParquetFile(path) as parquet:
+        names = [
+            field.name for field in parquet.schema_arrow
+            if arrow_types.is_integer(field.type) or arrow_types.is_floating(field.type)
+            or arrow_types.is_decimal(field.type)
+        ]
+    if not names:
+        return []
+    frame, _ = _load(path, names)
+    summary = []
+    for name in names:
+        values = pd.to_numeric(frame[name]).replace([np.inf, -np.inf], np.nan)
+        stats = values.describe()
+        summary.append({
+            "column": name,
+            "count": int(stats["count"]),
+            "missing": int(frame[name].isna().sum()),
+            "mean": json_value(stats["mean"]),
+            "std_dev": json_value(stats["std"]),
+            "min": json_value(stats["min"]),
+            "q1": json_value(stats["25%"]),
+            "median": json_value(stats["50%"]),
+            "q3": json_value(stats["75%"]),
+            "max": json_value(stats["max"]),
+        })
+    return summary
 
 
 def _label_value(values: pd.Series, candidate: str) -> str:

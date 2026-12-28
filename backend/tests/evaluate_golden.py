@@ -43,6 +43,14 @@ def _checks(case: dict, result: dict) -> dict[str, bool]:
             checks[label] = plan.get(key) == case[key]
     if "kind" in case:
         checks["Result kind"] = result.get("result_kind") == case["kind"]
+    if "expected_answer" in case:
+        checks["Answer"] = result.get("answer") == case["expected_answer"]
+    if "summary_columns" in case:
+        by_column = {row["column"]: row for row in rows}
+        checks["Summary statistics"] = all(
+            same_numbers([by_column.get(name, {}).get(key) for key in expected], list(expected.values()))
+            for name, expected in case["summary_columns"].items()
+        )
     if "version" in case:
         checks["Dataset version"] = result.get("dataset_version") == case["version"]
     if "groups" in case:

@@ -145,6 +145,32 @@ def test_column_list_uses_the_uploaded_schema_without_groq(client):
     assert unsupported["validation"] is None
 
 
+def test_column_count_row_count_and_numerical_summary_without_groq(client):
+    url = upload(client, b"age,charges,region\n20,100,North\n40,,South\n60,300,West\n")
+    count = ask(client, url, "How many columns are there?", use_ai=True)
+    assert count["result_kind"] == "column_count", count
+    assert count["answer"] == "This dataset has 3 columns."
+    assert count["chart"] is None
+
+    records = ask(client, url, "Give me a complete How many records are in this dataset?", use_ai=True)
+    assert records["answer"] == "Counted 3 records."
+    assert records["chart"] is None
+    assert records["chart_data"] == []
+
+    summary = ask(client, url, "Give me a complete statistical summary of the numerical columns.", use_ai=True)
+    assert summary["status"] == "completed", summary
+    assert summary["result_kind"] == "numeric_summary"
+    assert summary["chart"] is None
+    age, charges = summary["results"]
+    assert age == {
+        "column": "age", "count": 3, "missing": 0, "mean": 40, "std_dev": 20,
+        "min": 20, "q1": 30, "median": 40, "q3": 50, "max": 60,
+    }
+    assert charges["column"] == "charges"
+    assert (charges["count"], charges["missing"], charges["mean"]) == (2, 1, 200)
+    assert (charges["q1"], charges["median"], charges["q3"]) == (150, 200, 250)
+
+
 def test_rank_a_named_boolean_group_and_chart_the_previous_result(client):
     url = upload(client, b"age,smoker,charges\n20,yes,100\n40,yes,300\n19,no,90\n21,no,110\n")
     comparison = ask(client, url, "Which smoker group has the highest average age?", visualization="table")
@@ -276,6 +302,14 @@ def test_groq_plan_is_validated_and_cannot_read_sensitive_columns_or_change_metr
                  conversation_id=first["conversation_id"])
     assert repeat["status"] == "completed", repeat
     assert len(prompts) == 1
+    unfiltered = ask(client, url, "Give a typical precipitation reading where the index exceeds one.", use_ai=True)
+    assert unfiltered["status"] == "needs_clarification", unfiltered
+    assert "requested filter" in unfiltered["answer"]
+    assert len(prompts) == 2
+    wrong_statistic = ask(client, url, "Report the median of the precipitation readings.", use_ai=True)
+    assert wrong_statistic["status"] == "needs_clarification", wrong_statistic
+    assert "requested statistic" in wrong_statistic["answer"]
+    assert len(prompts) == 3
     plan.metric = "Drought_Index"
     plan.aggregation = "percentage"
     second = ask(client, url, "Assess how frequently it occurred.", use_ai=True)

@@ -96,6 +96,8 @@ def same_numbers(actual: list, expected: list) -> bool:
 
 def chart_matches(case: Case, result: dict) -> bool:
     chart = result.get("chart")
+    if case.operation == "aggregate":
+        return chart is None and result.get("chart_data") == []
     if not chart or chart.get("data") != result.get("chart_data") or not chart.get("config", {}).get("responsive"):
         return False
     kind = chart["kind"]
@@ -105,8 +107,6 @@ def chart_matches(case: Case, result: dict) -> bool:
         yields = [1, 2, 3, 4, 2, 3, 4, 5, 3, 4, 5, 20]
         x, y = (rainfall, yields) if case.metric == "Rainfall_mm" else (yields, rainfall)
         return kind == "scatter" and trace["x"] == x[:10] and trace["y"] == y[:10]
-    if case.operation == "aggregate":
-        return kind == "indicator" and same_numbers([trace["value"]], case.values)
     if case.operation == "outliers":
         return kind == "scatter" and trace["x"] == [11] and same_numbers(trace["y"], case.values)
     if case.operation == "distribution":
@@ -161,7 +161,7 @@ def inspect(case: Case, result: dict) -> dict[str, bool | None]:
         "Operation": result.get("status") == "completed" and plan.get("operation") == case.operation,
         "Columns": plan.get("metric") == case.metric and (not case.labels or groups == case.labels),
         "Numbers": numeric and (not case.observations or [row.get(count_field) for row in rows] == case.observations),
-        "Chart": chart_matches(case, result) if result.get("chart") else False,
+        "Chart": chart_matches(case, result),
         "Explanation": explanation_matches(case, result),
         "Unsupported": None,
     }
