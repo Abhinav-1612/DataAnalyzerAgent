@@ -72,10 +72,10 @@ p, h1, h2, h3, strong, small { overflow-wrap: anywhere; }
   z-index: -1;
   pointer-events: none;
   background: linear-gradient(180deg, #0c0c0c1a, #0c0c0c24 58%, #0c0c0c72),
-    url('../assets/amber-terrain.webp') center 57% / cover no-repeat;
-  animation: terrain-arrive 4.6s cubic-bezier(.18, .65, .22, 1) backwards;
+    url('../assets/analytics-backdrop.webp') center 57% / cover no-repeat;
+  animation: backdrop-arrive 4.6s cubic-bezier(.18, .65, .22, 1) backwards;
 }
-@keyframes terrain-arrive {
+@keyframes backdrop-arrive {
   from { opacity: .72; transform: scale(1.075) translateY(1%); }
   to { opacity: 1; transform: none; }
 }
@@ -374,6 +374,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
 }
 @media (max-width: 820px) {
   .app-shell { display: block; }
+  :root:not([data-theme="light"]) :is(.app-shell, .auth-page)::before { background-position: center, 78% 57%; }
   .sidebar { position: fixed; top: 0; left: 0; width: min(275px, 84vw); visibility: hidden; transform: translateX(-100%); transition: transform .2s ease, visibility .2s; }
   .sidebar.sidebar-open { visibility: visible; transform: translateX(0); }
   .mobile-only { display: inline-grid; }

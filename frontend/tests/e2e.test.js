@@ -74,7 +74,7 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     await welcome.waitFor(timeout)
     assert.match(await welcome.evaluate((card) => getComputedStyle(card).backdropFilter), /blur/)
     const background = await page.locator('.app-shell').evaluate((shell) => getComputedStyle(shell, '::before').backgroundImage)
-    assert.match(background, /amber-terrain.*\.webp/)
+    assert.match(background, /analytics-backdrop.*\.webp/)
     await page.emulateMedia({ reducedMotion: 'reduce' })
     assert.equal(await welcome.evaluate((card) => getComputedStyle(card).animationName), 'none')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
