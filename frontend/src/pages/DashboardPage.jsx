@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Activity, ArrowRight, ChartNoAxesCombined, Database, MessageSquareText, ShieldCheck, Sparkles, Upload } from 'lucide-react'
+import { Activity, ArrowRight, ChartNoAxesCombined, Database, MessageSquareText, ShieldCheck, Upload } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { getHistory, getProfile, getQuestions } from '../services/api'
 import { useWorkspace } from '../context/workspace'
@@ -38,17 +38,16 @@ export default function DashboardPage() {
   }
 
   return <div className="page-stack">
-    <Heading title="Dashboard" description="Manage datasets and explore answers backed by your data.">
+    <Heading title="Dashboard">
       <button type="button" className="button primary" onClick={() => setUploadOpen(true)}><Upload size={17} /> Upload dataset</button>
     </Heading>
     <section className="welcome-grid">
       <div className="welcome-card">
-        <span className="welcome-mark"><ChartNoAxesCombined size={24} /></span>
         <h2>Welcome, {settings.name.split(' ')[0]}.</h2>
-        <p>Bring a dataset into your workspace, check its quality, and ask questions in plain English.</p>
-        <Link className="button primary" to={analysisLink(latest)}><Sparkles size={17} /> Start an analysis <ArrowRight size={15} /></Link>
+        <p>Explore your datasets, check data quality, and ask questions in plain English.</p>
+        <Link className="button primary" to={analysisLink(latest)}>Start an analysis <ArrowRight size={16} /></Link>
       </div>
-      <Panel title="Quick upload" description="Start with a file from your computer." className="quick-panel">
+      <Panel title="Quick upload" className="quick-panel">
         <DatasetUpload compact onUploaded={uploaded} />
       </Panel>
     </section>
@@ -74,7 +73,7 @@ export default function DashboardPage() {
           <Link key={item.question} className="suggestion" to={analysisLink(latest, null, item.question)}>
             <MessageSquareText size={18} /> <span>{item.question}</span><ArrowUpRightIcon />
           </Link>)}</div>
-        : <EmptyState compact icon={Sparkles} title="No suggested questions yet" description="Upload a dataset to get questions based on its columns." />}</ResourceState>
+        : <EmptyState compact icon={MessageSquareText} title="No suggested questions yet" description="Upload a dataset to get questions based on its columns." />}</ResourceState>
     </Panel>
     {uploadOpen && <Dialog title="Upload dataset" close={() => setUploadOpen(false)}><DatasetUpload onUploaded={uploaded} /></Dialog>}
   </div>

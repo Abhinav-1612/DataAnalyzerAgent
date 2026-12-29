@@ -8,6 +8,7 @@ const links = [
   { to: '/datasets', label: 'My datasets', icon: Database },
   { to: '/history', label: 'Analysis history', icon: History },
   { to: '/reports', label: 'Reports', icon: FileText },
+  { to: '/settings', label: 'Settings', icon: Settings2 },
 ]
 
 export default function Sidebar({ open, close }) {
@@ -17,21 +18,17 @@ export default function Sidebar({ open, close }) {
     <div className="brand-row">
       <Link to="/" className="brand" onClick={close}>
         <span className="brand-mark"><ChartNoAxesCombined size={21} strokeWidth={2.35} /></span>
-        <span>InsightForge<span className="brand-ai"> AI</span></span>
+        <span className="brand-wordmark">InsightForge<span className="brand-ai"> AI</span></span>
       </Link>
       <button type="button" aria-label="Close navigation" onClick={close} className="icon-button mobile-only"><X size={19} /></button>
     </div>
-    <nav className="nav-list">
-      <span className="nav-heading">Workspace</span>
+    <nav className="nav-list" aria-label="Workspace">
       {links.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} onClick={close}
         className={({ isActive }) => isActive ? 'nav-item selected' : 'nav-item'}>
         <Icon size={18} strokeWidth={1.85} /><span>{label}</span>
       </NavLink>)}
     </nav>
     <div className="sidebar-footer">
-      <NavLink to="/settings" onClick={close} className={({ isActive }) => isActive ? 'nav-item selected' : 'nav-item'}>
-        <Settings2 size={18} /><span>Settings</span>
-      </NavLink>
       <Link to="/settings" onClick={close} className="profile-link" aria-label="User profile settings">
         <span className="avatar">{initials}</span><span className="profile-text"><strong>{settings.name}</strong><small>Personal workspace</small></span>
       </Link>

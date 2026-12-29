@@ -38,7 +38,7 @@ export default function DatasetProfileCharts({ profile, version }) {
   const completeness = {
     data: [{
       type: 'pie', labels: ['Filled', 'Missing'], values: [filled, missing], hole: 0.58,
-      marker: { colors: ['#0f766e', '#f97316'] }, sort: false,
+      marker: { colors: ['#b8883b', '#ae5355'] }, sort: false,
       textinfo: 'percent', textposition: 'inside',
       hovertemplate: '%{label}<br>%{value:,d} cells (%{percent})<extra></extra>',
     }],
@@ -70,14 +70,14 @@ export default function DatasetProfileCharts({ profile, version }) {
       <section className="profile-chart" aria-label="Column data types chart">
         <h3>Column data types</h3>
         <p>Number of columns with each detected type.</p>
-        <ChartRenderer chart={profileBar(types, { color: '#4f46e5', axisTitle: 'Columns' })}
+        <ChartRenderer chart={profileBar(types, { color: '#bd8b38', axisTitle: 'Columns' })}
           execution={'profile-v' + version + '-types'} />
       </section>
       <section className="profile-chart profile-chart-wide" aria-label="Missing values chart">
         <h3>Missing values by column</h3>
         {highestMissing.length ? <>
           <p>{incomplete.length > 10 ? 'Showing the 10 columns with the highest missing rates.' : 'Share of rows missing a value in each affected column.'}</p>
-          <ChartRenderer chart={profileBar(highestMissing, { color: '#ea580c', axisTitle: 'Missing rows', suffix: '%', maximum: 100 })}
+          <ChartRenderer chart={profileBar(highestMissing, { color: '#ae5355', axisTitle: 'Missing rows', suffix: '%', maximum: 100 })}
             execution={'profile-v' + version + '-missing'} />
         </> : <p>All columns are complete in this version.</p>}
       </section>

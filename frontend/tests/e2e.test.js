@@ -67,6 +67,8 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     await page.goto(origin)
     await register(page, email)
     await page.getByText('API connected', { exact: true }).waitFor(timeout)
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+    await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('link', { name: 'Settings' }).waitFor(timeout)
     assert.equal(await page.evaluate(() => localStorage.getItem('access_token')), null)
   })
 
@@ -176,6 +178,11 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     missing.pathname = '/datasets/00000000-0000-4000-8000-000000000001/overview'
     await page.goto(missing.href)
     await page.getByRole('alert').getByText('Dataset not found.').waitFor(timeout)
+    await button('Use light theme').click()
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
+    await page.reload()
+    await button('Use dark theme').waitFor(timeout)
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
     await button('Use dark theme').click()
     await page.setViewportSize({ width: 390, height: 844 })
     await button('Open navigation').click()

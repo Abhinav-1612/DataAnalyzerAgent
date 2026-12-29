@@ -4,11 +4,17 @@ import useResource from '../hooks/useResource'
 import { Workspace } from './workspace'
 import { useSession } from './session'
 
-const DEFAULTS = { theme: 'light', name: 'Analyst', useAI: true }
+const DEFAULTS = { theme: 'dark', name: 'Analyst', useAI: true }
+const THEME_VERSION = 1
 
 function preferences(key) {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(key) || '{}') }
+    const { themeVersion, theme, ...saved } = JSON.parse(localStorage.getItem(key) || '{}')
+    return {
+      ...DEFAULTS,
+      ...saved,
+      theme: themeVersion !== THEME_VERSION && theme === 'light' ? DEFAULTS.theme : (theme ?? DEFAULTS.theme),
+    }
   } catch {
     return DEFAULTS
   }
@@ -29,7 +35,7 @@ export function WorkspaceProvider({ children }) {
     apply()
     system.addEventListener('change', apply)
     try {
-      localStorage.setItem(key, JSON.stringify(settings))
+      localStorage.setItem(key, JSON.stringify({ ...settings, themeVersion: THEME_VERSION }))
     } catch {
       // Preferences still work for the current session when local storage is disabled.
     }
