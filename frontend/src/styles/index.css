@@ -95,22 +95,19 @@ p, h1, h2, h3, strong, small { overflow-wrap: anywhere; }
 .profile-text { display: grid; gap: 1px; min-width: 0; }
 .profile-text small { color: var(--muted); }
 .app-body, .workspace, .page-stack > *, .welcome-grid > *, .dashboard-lists > *, .chat-layout > * { min-width: 0; }
-.topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; min-height: 65px; padding: 9px clamp(18px, 3vw, 42px); background: var(--surface); border-bottom: 1px solid var(--line); }
-.breadcrumb, .topbar-actions, .page-actions, .button-row, .trace-title { display: flex; align-items: center; gap: 10px; }
-.breadcrumb { color: var(--muted); }
-.breadcrumb strong { color: var(--ink); }
-.breadcrumb a:hover, .text-link:hover { text-decoration: underline; }
-.api-status { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 640; border: 1px solid var(--line); padding: 6px 9px; border-radius: 50px; color: var(--secondary); white-space: nowrap; }
-.api-status span, .status-pill span { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.api-status span { color: var(--mint-text); }
-.api-status.offline span { color: var(--red-text); }
-.api-status.checking span { color: var(--amber-text); }
+.page-actions, .button-row, .trace-title { display: flex; align-items: center; gap: 10px; }
+.text-link:hover { text-decoration: underline; }
+.status-pill span { border-radius: 50%; background: currentColor; }
 .icon-button { display: inline-grid; place-items: center; width: 35px; height: 35px; border: 1px solid var(--line); border-radius: 8px; color: var(--secondary); }
 .icon-button:hover { background: var(--inset); color: var(--accent-text); }
+.workspace-controls .icon-button { position: fixed; top: 22px; z-index: 10; background: var(--surface); box-shadow: var(--shadow); }
+.workspace-controls .icon-button:hover { background: var(--inset); }
+.theme-toggle { right: 18px; }
 .mobile-only, .nav-overlay { display: none; }
 .skip-link { position: fixed; top: 6px; left: 6px; z-index: 50; padding: 9px; background: var(--surface); transform: translateY(-160%); }
 .skip-link:focus { transform: none; }
 .workspace { margin: 0 auto; max-width: 1500px; padding: 29px clamp(18px, 3vw, 42px) 48px; }
+@media (min-width: 821px) { .workspace { padding-right: clamp(65px, 6vw, 90px); } }
 
 .page-stack { display: grid; gap: 21px; animation: page-enter .28s ease-out both; }
 @keyframes page-enter { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: none; } }
@@ -332,13 +329,14 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
   .sidebar { position: fixed; top: 0; left: 0; width: min(275px, 84vw); visibility: hidden; transform: translateX(-100%); transition: transform .2s ease, visibility .2s; }
   .sidebar.sidebar-open { visibility: visible; transform: translateX(0); }
   .mobile-only { display: inline-grid; }
-  .desktop-crumb { display: none; }
   .nav-overlay { display: block; position: fixed; inset: 0; z-index: 19; background: #000a; }
-  .topbar { min-height: 56px; }
+  .workspace-controls .icon-button { top: 12px; }
+  .menu-toggle { left: 13px; }
+  .theme-toggle { right: 13px; }
+  .workspace { padding-top: 65px; }
 }
 @media (max-width: 600px) {
-  .workspace { padding: 20px 13px 35px; }
-  .topbar { padding: 8px 13px; }
+  .workspace { padding: 65px 13px 35px; }
   .welcome-grid, .dashboard-lists, .suggestion-grid, .chat-suggestions { grid-template-columns: minmax(0, 1fr); }
   .page-heading { align-items: flex-start; flex-direction: column; }
   .page-stack { gap: 16px; }
@@ -371,7 +369,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
     --line: #ded3bf;
     --accent-text: #765017;
   }
-  .sidebar, .topbar, .report-actions, .back-link, .page-actions, .modebar { display: none !important; }
+  .sidebar, .workspace-controls, .report-actions, .back-link, .page-actions, .modebar { display: none !important; }
   .app-shell { display: block; }
   .workspace { padding: 0; }
   .panel { box-shadow: none; }
