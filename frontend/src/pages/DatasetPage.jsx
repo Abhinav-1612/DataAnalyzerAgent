@@ -90,7 +90,7 @@ function DatasetContent({ original, tab }) {
   return <div className="page-stack">
     <Link className="text-link back-link" to="/datasets"><ArrowLeft size={16} /> My datasets</Link>
     <Heading title={dataset.name} description={dataset.original_filename + ' · Version ' + dataset.current_version}>
-      <StatusBadge status={dataset.processing_status} />
+      {dataset.processing_status !== 'ready' && <StatusBadge status={dataset.processing_status} />}
       <Link className="button primary" to={analysisLink(id)}><Sparkles size={17} /> Analyze dataset</Link>
     </Heading>
     <nav className="tab-list" aria-label="Dataset sections">

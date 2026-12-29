@@ -90,6 +90,7 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     await page.waitForURL('**/datasets/*/overview', timeout)
     datasetUrl = page.url()
     await heading('Dataset file').waitFor(timeout)
+    assert.equal(await page.getByText('Ready', { exact: true }).count(), 0)
     const completeness = page.getByRole('region', { name: 'Cell completeness chart' }).locator('.js-plotly-plot')
     await completeness.locator('.main-svg').first().waitFor(timeout)
     assert.deepEqual(await completeness.evaluate((plot) => Array.from(plot.data[0].values)), [105, 3])
