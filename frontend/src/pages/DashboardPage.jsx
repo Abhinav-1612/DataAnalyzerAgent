@@ -37,7 +37,7 @@ export default function DashboardPage() {
     navigate('/datasets/' + item.dataset_id)
   }
 
-  return <div className="page-stack">
+  return <div className="page-stack dashboard-page">
     <Heading title="Dashboard">
       <button type="button" className="button primary" onClick={() => setUploadOpen(true)}><Upload size={17} /> Upload dataset</button>
     </Heading>

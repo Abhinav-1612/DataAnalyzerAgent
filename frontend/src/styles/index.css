@@ -64,6 +64,21 @@ svg { flex-shrink: 0; }
 p, h1, h2, h3, strong, small { overflow-wrap: anywhere; }
 
 .app-shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100dvh; }
+:root:not([data-theme="light"]) :is(.app-shell, .auth-page) { isolation: isolate; }
+:root:not([data-theme="light"]) :is(.app-shell, .auth-page)::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(180deg, #0c0c0c1a, #0c0c0c24 58%, #0c0c0c72),
+    url('../assets/amber-terrain.webp') center 57% / cover no-repeat;
+  animation: terrain-arrive 4.6s cubic-bezier(.18, .65, .22, 1) backwards;
+}
+@keyframes terrain-arrive {
+  from { opacity: .72; transform: scale(1.075) translateY(1%); }
+  to { opacity: 1; transform: none; }
+}
 .sidebar {
   --ink: #f6f1e6;
   --secondary: #d6cec0;
@@ -111,6 +126,20 @@ p, h1, h2, h3, strong, small { overflow-wrap: anywhere; }
 
 .page-stack { display: grid; gap: 21px; animation: page-enter .28s ease-out both; }
 @keyframes page-enter { from { opacity: 0; translate: 0 6px; } to { opacity: 1; translate: none; } }
+.dashboard-page { animation: none; }
+.dashboard-page :is(.welcome-card, .quick-panel, .dashboard-metrics > *, .dashboard-lists) {
+  animation: glass-arrive .58s cubic-bezier(.18, .7, .26, 1) backwards;
+}
+.dashboard-page .quick-panel { animation-delay: 55ms; }
+.dashboard-metrics > :nth-child(1) { animation-delay: 90ms; }
+.dashboard-metrics > :nth-child(2) { animation-delay: 135ms; }
+.dashboard-metrics > :nth-child(3) { animation-delay: 180ms; }
+.dashboard-metrics > :nth-child(4) { animation-delay: 225ms; }
+.dashboard-page .dashboard-lists { animation-delay: 245ms; }
+@keyframes glass-arrive {
+  from { opacity: 0; transform: perspective(950px) translateY(12px) rotateX(3deg); }
+  to { opacity: 1; transform: none; }
+}
 .page-heading { display: flex; justify-content: space-between; align-items: center; gap: 15px; }
 .page-heading h1 { font-size: clamp(26px, 3vw, 37px); font-weight: 735; letter-spacing: -.045em; line-height: 1.16; }
 .page-heading p, .panel-heading p { margin-top: 5px; color: var(--muted); }
@@ -144,6 +173,25 @@ p, h1, h2, h3, strong, small { overflow-wrap: anywhere; }
 .metric-icon.amber { color: var(--amber-text); background: var(--amber); }
 .metric-card > strong { display: block; padding: 6px 0 3px; font-size: clamp(21px, 2.5vw, 30px); font-variant-numeric: tabular-nums; letter-spacing: -.045em; }
 .metric-card > small, .muted { color: var(--muted); }
+:root:not([data-theme="light"]) :is(.panel, .metric-card, .welcome-card) {
+  background: linear-gradient(147deg, #f7cb8821, transparent 44%), #14100dde;
+  border-color: #e4c59b3e;
+  box-shadow: inset 0 1px #fff4df0f, 0 12px 32px #0004;
+}
+:root:not([data-theme="light"]) :is(.metric-card, .welcome-card, .quick-panel) {
+  background: linear-gradient(147deg, #f7cb8827, transparent 53%), #17120cb3;
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
+}
+:root:not([data-theme="light"]) .welcome-card {
+  background: linear-gradient(102deg, #17110ce8 10%, #21150994 62%, #2920135e);
+  border-color: #d8aa686b;
+}
+:root:not([data-theme="light"]) .welcome-card::before { display: none; }
+.metric-card { transition: border-color .2s ease, translate .2s ease; }
+@media (hover: hover) {
+  .metric-card:hover { border-color: var(--hero-line); translate: 0 -2px; }
+}
 .upload-component { display: grid; gap: 8px; }
 .dropzone { display: grid; align-content: center; justify-items: center; gap: 5px; min-height: 165px; padding: 13px; border: 1px dashed var(--hero-line); border-radius: 11px; background: var(--inset); text-align: center; transition: background .15s, border-color .15s; }
 .dropzone:hover, .dropzone.dragging { border-color: var(--accent); background: var(--tint); }
@@ -356,6 +404,8 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  .dashboard-page :is(.welcome-card, .quick-panel, .dashboard-metrics > *, .dashboard-lists),
+  :root:not([data-theme="light"]) :is(.app-shell, .auth-page)::before { animation: none; }
 }
 @media print {
   :root[data-theme], :root {
@@ -370,9 +420,14 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
     --accent-text: #765017;
   }
   .sidebar, .workspace-controls, .report-actions, .back-link, .page-actions, .modebar { display: none !important; }
+  .app-shell::before { display: none; }
   .app-shell { display: block; }
   .workspace { padding: 0; }
-  .panel { box-shadow: none; }
+  :root :is(.app-shell .panel, .app-shell .metric-card, .app-shell .welcome-card) {
+    background: var(--surface);
+    box-shadow: none;
+    backdrop-filter: none;
+  }
   .chart-frame { break-inside: avoid; }
   .chart-frame .main-svg text { fill: #241f16 !important; }
 }
