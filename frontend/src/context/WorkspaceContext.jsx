@@ -4,8 +4,8 @@ import useResource from '../hooks/useResource'
 import { Workspace } from './workspace'
 import { useSession } from './session'
 
-const DEFAULTS = { theme: 'dark', name: 'Analyst', useAI: true }
-const THEME_VERSION = 1
+const DEFAULTS = { theme: 'light', name: 'Analyst', useAI: true }
+const THEME_VERSION = 2
 
 function preferences(key) {
   try {
@@ -13,7 +13,7 @@ function preferences(key) {
     return {
       ...DEFAULTS,
       ...saved,
-      theme: themeVersion !== THEME_VERSION && theme === 'light' ? DEFAULTS.theme : (theme ?? DEFAULTS.theme),
+      theme: themeVersion !== THEME_VERSION && theme !== 'system' ? DEFAULTS.theme : (theme ?? DEFAULTS.theme),
     }
   } catch {
     return DEFAULTS

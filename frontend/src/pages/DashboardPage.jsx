@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Activity, ArrowRight, ChartNoAxesCombined, Database, MessageSquareText, ShieldCheck, Upload } from 'lucide-react'
+import { ArrowRight, Database, Layers, MessageSquareText, ShieldCheck, Upload } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { getHistory, getProfile, getQuestions } from '../services/api'
 import { useWorkspace } from '../context/workspace'
@@ -43,20 +43,22 @@ export default function DashboardPage() {
     </Heading>
     <section className="welcome-grid">
       <div className="welcome-card">
-        <h2>Welcome, {settings.name.split(' ')[0]}.</h2>
-        <p>Explore your datasets, check data quality, and ask questions in plain English.</p>
-        <Link className="button primary" to={analysisLink(latest)}>Start an analysis <ArrowRight size={16} /></Link>
+        <div className="welcome-copy">
+          <h2>Welcome, <span>{settings.name.trim().split(/\s+/)[0] || 'Analyst'}</span></h2>
+          <p>Explore your datasets, check data quality, and ask questions in plain English.</p>
+          <Link className="button primary" to={analysisLink(latest)}>Start an analysis <ArrowRight size={16} /></Link>
+        </div>
       </div>
       <Panel title="Quick upload" className="quick-panel">
         <DatasetUpload compact onUploaded={uploaded} />
       </Panel>
     </section>
-    <div className="dashboard-metrics grid sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    <div className="dashboard-metrics">
       <DashboardCard title="Datasets" value={number(datasets.data?.length)} note="Available in this workspace" icon={Database} />
       <DashboardCard title="Data completeness" value={totalCells ? percent(100 * (totalCells - missing) / totalCells) : '—'}
         note={profiles.length ? 'Across ' + profiles.length + ' recent datasets' : 'Upload a dataset to measure'} icon={ShieldCheck} tone="mint" />
-      <DashboardCard title="Missing cells" value={profiles.length ? number(missing) : '—'} note="In the recent dataset profiles" icon={Activity} tone="amber" />
-      <DashboardCard title="Duplicate rows" value={profiles.length ? number(duplicates) : '—'} note="In the recent dataset profiles" icon={ChartNoAxesCombined} />
+      <DashboardCard title="Missing cells" value={profiles.length ? number(missing) : '—'} note="In the recent dataset profiles" icon={Database} tone="amber" />
+      <DashboardCard title="Duplicate rows" value={profiles.length ? number(duplicates) : '—'} note="In the recent dataset profiles" icon={Layers} tone="violet" />
     </div>
     {quality.error && <Panel title="Quality summary"><ResourceState resource={quality}>{() => null}</ResourceState></Panel>}
     <div className="dashboard-lists">

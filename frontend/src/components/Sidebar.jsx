@@ -1,9 +1,9 @@
-import { ChartNoAxesCombined, Database, FileText, History, LayoutGrid, Plus, Settings2, X } from 'lucide-react'
+import { ChartNoAxesCombined, ChevronRight, Database, FileText, History, House, Plus, Settings2, X } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { useWorkspace } from '../context/workspace'
 
 const links = [
-  { to: '/', label: 'Dashboard', icon: LayoutGrid, end: true },
+  { to: '/', label: 'Dashboard', icon: House, end: true },
   { to: '/analysis', label: 'New analysis', icon: Plus },
   { to: '/datasets', label: 'My datasets', icon: Database },
   { to: '/history', label: 'Analysis history', icon: History },
@@ -20,6 +20,7 @@ export default function Sidebar({ open, close }) {
         <span className="brand-mark"><ChartNoAxesCombined size={21} strokeWidth={2.35} /></span>
         <span className="brand-wordmark">InsightForge<span className="brand-ai"> AI</span></span>
       </Link>
+      <p className="brand-caption">Your AI data analyst</p>
       <button type="button" aria-label="Close navigation" onClick={close} className="icon-button mobile-only"><X size={19} /></button>
     </div>
     <nav className="nav-list" aria-label="Workspace">
@@ -31,6 +32,7 @@ export default function Sidebar({ open, close }) {
     <div className="sidebar-footer">
       <Link to="/settings" onClick={close} className="profile-link" aria-label="User profile settings">
         <span className="avatar">{initials}</span><span className="profile-text"><strong>{settings.name}</strong><small>Personal workspace</small></span>
+        <ChevronRight className="profile-arrow" size={16} aria-hidden="true" />
       </Link>
     </div>
   </aside>
