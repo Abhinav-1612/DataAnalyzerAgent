@@ -7,6 +7,7 @@ from math import isfinite
 
 from app.schemas.analytics import AnalyticalPlan
 from app.schemas.visualization import ChartKind, PlotlyFigure
+from app.services.analytics_results import cohort_breakdown
 
 COLORS = ["#2563eb", "#0f766e", "#c2410c", "#7c3aed", "#be185d", "#0369a1"]
 
@@ -20,6 +21,7 @@ class Encoding:
     y: str = ""
     suffix: str = ""
     note: str | None = None
+    stacked: bool = False
 
 
 def label(value) -> str:
@@ -107,6 +109,24 @@ def _aggregate(plan, result, preference):
     numeric = [row for row in rows if _number(row["value"])]
     if not numeric:
         return None
+    if plan.cohort_values and len(groups) == 2:
+        partitions = defaultdict(list)
+        for row in cohort_breakdown(result):
+            partitions[row["groups"][1]].append(row)
+        horizontal = preference == "horizontal_bar"
+        traces = []
+        for category, items in partitions.items():
+            labels = [label(row["groups"][0]) for row in items]
+            shares = [row["share_percent"] for row in items]
+            trace = {"type": "bar", "name": label(category), "customdata": [row["value"] for row in items]}
+            if horizontal:
+                trace.update(x=shares, y=labels, orientation="h")
+            else:
+                trace.update(x=labels, y=shares)
+            traces.append(trace)
+        axes = (label(groups[0]), "Share within group")
+        return Encoding("horizontal_bar" if horizontal else "bar", traces,
+                        f"{label(groups[1])} by {label(groups[0])}", *(axes[::-1] if horizontal else axes), "%", stacked=True)
     scale = 100 if plan.aggregation == "percentage" else 1
     suffix = "%" if scale == 100 else ""
     title = plan.aggregation.replace("_", " ").capitalize() + (f" of {label(plan.metric)}" if plan.metric else "")
@@ -234,7 +254,10 @@ def _layout(encoding: Encoding) -> dict:
         layout[value_axis]["ticksuffix"] = encoding.suffix
     if encoding.kind == "horizontal_bar":
         layout["yaxis"]["autorange"] = "reversed"
-    if encoding.kind == "histogram" and len(encoding.traces) > 1:
+    if encoding.stacked:
+        layout["barmode"] = "stack"
+        layout[value_axis]["range"] = [0, 100]
+    elif encoding.kind == "histogram" and len(encoding.traces) > 1:
         layout["barmode"] = "group"
     return layout
 

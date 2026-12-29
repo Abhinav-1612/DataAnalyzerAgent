@@ -46,6 +46,7 @@ class AnalyticalPlan(StrictResult):
     split_inclusive: Literal["neither", "before", "after"] = "neither"
     positive_value: str = ""
     use_previous_selection: bool = False
+    cohort_values: list[str] = Field(default_factory=list)
     bins: int = 10
     outlier_method: Literal["iqr", "zscore"] = "iqr"
     threshold: float = 1.5
@@ -54,6 +55,13 @@ class AnalyticalPlan(StrictResult):
 
     @model_validator(mode="after")
     def check_bounds(self):
+        if self.cohort_values and (
+            self.operation != "group_aggregate" or self.aggregation != "count_rows"
+            or not 1 <= len(self.group_by) <= 2 or self.use_previous_selection or self.limit != 100
+            or not 2 <= len(self.cohort_values) <= 8 or len(set(self.cohort_values)) != len(self.cohort_values)
+            or any(not value or len(value) > 255 for value in self.cohort_values)
+        ):
+            raise ValueError("A cohort comparison requires two to eight distinct labels and a grouped row count.")
         if len(self.calculations) > 8 or any(not s.strip() or len(s) > 255 for step in self.calculations
                                              for s in (step.name, step.left, step.right)):
             raise ValueError("Use up to eight named arithmetic steps with bounded operands.")

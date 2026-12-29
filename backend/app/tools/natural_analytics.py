@@ -234,6 +234,10 @@ def prepare(path: Path, profile: SemanticProfile, plan: AnalyticalPlan, selectio
         raise NeedsClarification("Choose the calculated measure to analyze.")
     _validate(plan, columns)
     cohort = selection if plan.use_previous_selection else None
+    if plan.cohort_values:
+        if len(plan.group_by) == 2 and columns[plan.group_by[1]].unique_count > 8:
+            raise NeedsClarification("Choose an outcome with no more than eight distinct values for this comparison.")
+        cohort = {"column": plan.group_by[0], "values": plan.cohort_values}
     if plan.use_previous_selection and (
         not cohort or not cohort.get("values") or cohort.get("column") not in columns
     ):
@@ -295,7 +299,10 @@ def prepare(path: Path, profile: SemanticProfile, plan: AnalyticalPlan, selectio
         values = cohort["values"][:100]
         data["_cohort"] = data[union[cohort["column"]]].isin(values)
         predicates.append(("_cohort", "eq", True))
-        assumptions.append(f"Only the groups shown in the previous verified {cohort['column']} result were included.")
+        if plan.cohort_values:
+            assumptions.append(f"Only the requested {cohort['column']} groups were included.")
+        else:
+            assumptions.append(f"Only the groups shown in the previous verified {cohort['column']} result were included.")
     quality = {}
     for index, name in enumerate(quality_names):
         alias = f"missing_{index}"

@@ -663,23 +663,39 @@ def _plan_analytics(question, profile, previous, history, ai, use_ai, column_pro
               for entry in item.get("category_frequencies", []) if isinstance(value := entry["value"], str)
               and normalized(value) not in {"", "a", "an", "in", "of", "is", "to", "the"}
               and f" {normalized(value)} " in f" {wording} "]
+    if not ANALYTICAL_INTENT.search(wording) and re.search(
+        r"\b(?:necessary|should|recommend\w*|advisable|eligib\w*|qualify|worth|need to)\b", wording,
+    ):
+        groups = list(dict.fromkeys(value for _, value in labels))
+        dimensions = {name for name, _ in labels}
+        if len(dimensions) == 1 and 2 <= len(groups) <= 8 and not re.search(
+            r"\d|\b(?:where|except|excluding|above|below|over|under|before|after)\b", wording,
+        ):
+            dimension = next(iter(dimensions))
+            group_by = [dimension]
+            candidates = []
+            topic = set(wording.split())
+            for name, column in suggestions.items():
+                if name == dimension or column.role not in {"categorical_dimension", "boolean"} or not 2 <= column.unique_count <= 8:
+                    continue
+                words = set(normalized(name).split())
+                outcome = "potential_target_variable" in column.roles or bool(
+                    words & {"premium", "outcome", "result", "status", "tier", "rating", "class"}
+                )
+                if name in hits or (outcome and words & topic):
+                    candidates.append(name)
+            if len(candidates) == 1:
+                group_by.extend(candidates)
+            return AnalyticalPlan(operation="group_aggregate", aggregation="count_rows",
+                                  group_by=group_by, cohort_values=groups, limit=100), "descriptive_alternative"
+        if labels or hits or DATASET_SCOPE.search(wording):
+            return AnalyticalPlan(operation="clarify", clarification=(
+                "The dataset can support a descriptive comparison. To assess what action to take, "
+                "I need the decision criteria. Which groups and recorded outcome would you like to compare?"
+            )), "local_scope"
     count = _category_count(question, suggestions, labels)
     if count:
         return count, "profile_filters"
-    if labels:
-        if re.search(r"\b(?:necessary|should|recommend|advisable)\b", wording):
-            groups = ", ".join(dict.fromkeys(value for _, value in labels))
-            dimensions = {name for name, _ in labels}
-            if len(labels) >= 2 and len(dimensions) == 1 and not re.search(
-                r"\d|\b(?:where|except|excluding|above|below|over|under|before|after)\b", wording,
-            ):
-                return AnalyticalPlan(operation="group_aggregate", aggregation="count_rows",
-                                      group_by=sorted(dimensions), limit=100), "descriptive_alternative"
-            return AnalyticalPlan(operation="clarify", clarification=(
-                f"These records can describe the {groups} groups. They cannot establish what someone needs "
-                "or should receive. Would you like to compare the number of records or the distribution "
-                "of an outcome across those groups?"
-            )[:500]), "local_scope"
     followup = previous and re.search(r"\b(?:their|those|these|them|same groups|previous|last result|it)\b", wording)
     known_shortcut = asks_to_chart_result(question) or re.fullmatch(
         r"(?:now )?(?:show (?:me )?|give me )?(?:the )?(?:top|bottom) \d+(?: (?:rows|results|please))?", wording,
@@ -752,6 +768,7 @@ def _plan_analytics(question, profile, previous, history, ai, use_ai, column_pro
                 "one metric and one grouping dimension when asked to test two group means. Set significance true "
                 "only when requesting inference for a single correlation or Welch test. "
                 "Clarify when a metric, filter, denominator or operation is ambiguous. "
+                "Return an empty cohort_values array. Cohort comparisons are resolved separately. "
                 "Filters are ANDed. Use empty strings or arrays for unused columns and filters. "
                 "Use an empty clarification string for executable plans. Use group and none for unused sorting, "
                 "none for unused aggregation or time grain, auto for output and visualization, "
@@ -789,6 +806,8 @@ def _plan_analytics(question, profile, previous, history, ai, use_ai, column_pro
                 plan = response.data.analytical_plan() if compact else response.data
             except ValueError:
                 return AnalyticalPlan(operation="clarify", clarification="Please clarify the formula or grouping for this calculation."), "local_validation"
+            if plan.cohort_values:
+                return AnalyticalPlan(operation="clarify", clarification="Which groups and recorded outcome would you like to compare?"), "local_validation"
             if plan.operation == "clarify":
                 return AnalyticalPlan(operation="clarify", clarification=(
                     unresolved or "Please specify what you want to calculate and which dataset columns to use."

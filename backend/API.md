@@ -289,6 +289,10 @@ For example, a dataset with a recurring `Country` column and numeric `Rainfall_m
 
 The next request after cleaning or restoring a dataset analyzes its new version. Unknown IDs or missing artifacts return `404`. If the current version changes during recomputation, the request returns `409` and can be retried.
 
+## Decision questions in dataset chat
+
+When a question asks for a decision about named groups, the app can return a descriptive comparison. It filters to the named groups and, when a single relevant categorical outcome can be identified, reports the outcome count and percentage within each group. Missing outcome values have their own category. A stacked percentage bar chart shows the same verified shares. Eligibility, individual need, and recommended actions require decision criteria and supporting evidence.
+
 ## Calculated measures in dataset chat
 
 Dataset chat supports up to eight ordered arithmetic steps per query. A step can add, subtract, multiply or divide numerical columns, earlier steps, and finite decimal constants. The executor calculates each value per row. DuckDB checks the calculated column against the operands before the critic releases the answer. Missing inputs, zero denominators, and non-finite results produce missing values.

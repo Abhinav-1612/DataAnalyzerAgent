@@ -6,9 +6,9 @@ from app.schemas.analytics import AnalyticalPlan
 from app.schemas.semantic import SemanticProfile
 from app.services.analytics_planning import (
     NeedsClarification, asks_for_column_count, asks_for_column_names, asks_for_numeric_summary,
-    normalized, plan_analytics, requested_chart,
+    plan_analytics, requested_chart,
 )
-from app.services.analytics_results import summarize
+from app.services.analytics_results import cohort_breakdown, summarize
 from app.services.dataset_storage import dataset_artifact, get_dataset
 from app.services.visualization import build_figure, select_encoding, verify_figure
 from app.schemas.visualization import AnalyticsValidation
@@ -74,8 +74,7 @@ def planning(state: WorkflowState, context: WorkflowContext):
     preference = named_chart if named_chart != "auto" else state.get("preferred_visualization")
     if preference and preference != "auto":
         plan = plan.model_copy(update={"visualization": preference})
-    updates: WorkflowState = {"analytical_plan": plan.model_dump(mode="json"),
-                              "descriptive_alternative": source == "descriptive_alternative"}
+    updates: WorkflowState = {"analytical_plan": plan.model_dump(mode="json")}
     if preference and preference != "auto":
         updates["visualize"] = preference not in {"none", "table"}
     if plan.operation == "clarify":
@@ -137,16 +136,6 @@ def _draft(plan: AnalyticalPlan, state: WorkflowState) -> dict:
     )})
     draft = summarize(visible_plan, state["analytics_result"], figure.get("data", []) if isinstance(figure, dict) else [],
                       state.get("analytics_assumptions", []))
-    if state.get("descriptive_alternative"):
-        wording = f" {normalized(state['user_question'])} "
-        counts = [f"{row['groups'][0]} ({row['value']} {'record' if row['value'] == 1 else 'records'})" for row in draft["results"]
-                  if f" {normalized(str(row['groups'][0]))} " in wording]
-        limitation = "Group counts alone cannot establish individual need or justify an eligibility decision."
-        if counts:
-            draft["answer"] = limitation + " The dataset includes " + ", ".join(counts) + "."
-        else:
-            draft["answer"] = limitation + " " + draft["answer"]
-        draft["limitations"].append(limitation)
     if (state.get("previous_analytics") or {}).get("from_dataset_history"):
         draft["assumptions"].append("This chart request uses the latest completed analysis for this dataset version.")
     if state.get("analytics_chart_note"):
@@ -168,6 +157,8 @@ def compose(state: WorkflowState, context: WorkflowContext):
 
 
 def _verified_rows(plan: AnalyticalPlan, observed: dict, draft: dict) -> bool:
+    if plan.cohort_values and len(plan.group_by) == 2:
+        return draft.get("results") == cohort_breakdown(observed)
     if plan.aggregation != "percentage":
         return draft.get("results") == observed["rows"]
     public_rows = draft.get("results", [])

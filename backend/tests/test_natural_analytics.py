@@ -184,6 +184,32 @@ def test_profile_grounded_filters_composition_and_chart_choice(client):
     advice = ask(client, url, "is it necessary to provide insurance to unemployed or retired")
     assert advice["status"] == "completed", advice
     assert all(word in advice["answer"] for word in ("retired (2 records)", "unemployed (1 record)", "individual need"))
+    assert {r["groups"][0] for r in advice["results"]} == {"retired", "unemployed"}
+
+
+def test_decision_question_releases_focused_comparison(client):
+    csv = "occupation,insurance_premium_category\n" + (
+        "retired,High\n" * 18 + "retired,Medium\n" * 8 + "unemployed,High\n" * 7
+        + "unemployed,Low\n" * 5 + "unemployed,Medium\n" * 3 + "student,Low\n" * 12
+    )
+    url = upload(client, csv.encode())
+    result = ask(client, url, "is it necessary to provide insurance to unemployed or retired")
+    assert result["status"] == "completed", result
+    assert result["validation"]["passed"]
+    assert "requires decision criteria" in result["answer"]
+    assert "18/26 (69.2%)" in result["answer"]
+    assert len(result["results"]) == 6
+    assert result["chart"]["layout"]["barmode"] == "stack"
+    high = next(trace for trace in result["chart"]["data"] if trace["name"] == "High")
+    assert dict(zip(high["x"], high["y"])) == pytest.approx({"retired": 1800 / 26, "unemployed": 700 / 15})
+
+    orders = upload(client, b"service,shipping_outcome\nStandard,Late\nStandard,On time\nStandard,\nExpress,On time\nExpress,On time\nPickup,On time\n")
+    result = ask(client, orders, "Should we waive shipping fees for Standard or Express orders?", visualization="horizontal_bar")
+    assert result["status"] == "completed", result
+    assert result["validation"]["passed"]
+    assert result["chart"]["kind"] == "horizontal_bar"
+    assert {row["groups"][0] for row in result["results"]} == {"Standard", "Express"}
+    assert any(row["groups"] == ["Standard", None] and row["value"] == 1 for row in result["results"])
 
 
 def test_calculated_columns_across_datasets(client):

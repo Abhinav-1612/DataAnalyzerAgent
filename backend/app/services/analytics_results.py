@@ -1,5 +1,6 @@
 """Convert verified results into direct answers and Plotly data."""
 
+from collections import Counter
 from math import isfinite
 
 from app.schemas.analytics import AnalyticalPlan
@@ -15,11 +16,48 @@ def _label(groups: list) -> str:
     return " | ".join("(missing)" if value is None else str(value) for value in groups)
 
 
+def cohort_breakdown(result: dict) -> list[dict]:
+    counts = {tuple(row["groups"]): row["value"] for row in result["rows"]}
+    totals = Counter()
+    for (group, _), count in counts.items():
+        totals[group] += count
+    categories = list(dict.fromkeys(category for _, category in counts))
+    return [
+        {"groups": [group, category], "value": count, "cohort_size": total, "share_percent": 100 * count / total}
+        for group, total in totals.items()
+        for category in categories
+        for count in [counts.get((group, category), 0)]
+    ]
+
+
 def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assumptions: list[str]) -> dict:
     rows = result["rows"]
     insights = []
     limitations = []
-    if plan.operation == "derive":
+    if plan.cohort_values:
+        limitation = (
+            "This dataset can describe the selected groups. Determining eligibility, individual need, or what action "
+            "to take requires decision criteria and evidence relevant to that decision."
+        )
+        totals = Counter()
+        for row in rows:
+            totals[row["groups"][0]] += row["value"]
+        counts = ", ".join(f"{group} ({count} {'record' if count == 1 else 'records'})" for group, count in totals.items())
+        answer = limitation + (f" The dataset includes {counts}." if counts else " No matching records were found.")
+        definition = "Count of records within the requested groups."
+        limitations.append(limitation)
+        if len(plan.group_by) == 2 and rows:
+            rows = cohort_breakdown(result)
+            outcome = plan.group_by[1].replace("_", " ")
+            answer += f" The recorded {outcome} breakdown shows:"
+            for group in totals:
+                values = ", ".join(f"{_label([row['groups'][1]])} {row['value']}/{row['cohort_size']} ({row['share_percent']:.1f}%)"
+                                   for row in rows if row["groups"][0] == group)
+                answer += f" {group}: {values}."
+            definition = "Each category count divided by all matching records in the same group. Missing outcomes are shown separately when present."
+        elif rows:
+            limitations.append("Specify a recorded outcome column to compare more than group sizes.")
+    elif plan.operation == "derive":
         answer = f"Calculated {plan.metric} for {result['matched_rows']} matching rows. Showing {len(rows)} rows in dataset order."
         definition = "One calculated value per matching record."
     elif plan.operation == "missingness":
