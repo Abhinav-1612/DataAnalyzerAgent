@@ -163,6 +163,70 @@ def test_column_list_uses_the_uploaded_schema_without_groq(client):
     assert unsupported["validation"] is None
 
 
+def test_profile_grounded_filters_composition_and_chart_choice(client):
+    url = upload(client, b"city,occupation,income_lpa\nPune,retired,12\nPune,unemployed,10\nDelhi,retired,30\nPune,student,14\n")
+    for q in ("in pune how many people have over 10 lpa income", "How many people in Pune have income over 10 LPA?"):
+        result = ask(client, url, q)
+        assert result["status"] == "completed", result
+        assert result["results"][0]["value"] == 2
+        assert result["validation"]["passed"]
+    for q, preference, expected in [
+        ("plot pie chart about percentage of occupation", "bar", "pie"),
+        ("occupation", "donut", "donut"), ("income", "histogram", "histogram"),
+    ]:
+        result = ask(client, url, q, visualization=preference)
+        assert result["status"] == "completed", result
+        assert result["chart"]["kind"] == expected
+        if expected in {"pie", "donut"}:
+            trace = result["chart"]["data"][0]
+            assert dict(zip(trace["labels"], trace["values"])) == {"retired": 2, "unemployed": 1, "student": 1}
+            assert "50.0%" in result["answer"]
+    advice = ask(client, url, "is it necessary to provide insurance to unemployed or retired")
+    assert advice["status"] == "completed", advice
+    assert all(word in advice["answer"] for word in ("retired (2 records)", "unemployed (1 record)", "individual need"))
+
+
+def test_calculated_columns_across_datasets(client):
+    sales = upload(client, b"Region,Quantity,Unit Price,Discount\nEast,2,10,1\nWest,4,5,2\nEast,3,8,0\n")
+    grouped = ask(client, sales, "Total of Quantity times (Unit Price minus Discount) by Region", visualization="bar")
+    assert grouped["status"] == "completed", grouped
+    assert {r["groups"][0]: r["value"] for r in grouped["results"]} == {"East": 42, "West": 12}
+    assert grouped["validation"]["passed"] and grouped["chart"]["kind"] == "bar"
+    transport = upload(client, b"Distance,Fuel\n120,8\n30,0\n,3\n")
+    efficiency = ask(client, transport, "Create a new column Efficiency = Distance / Fuel")
+    assert efficiency["status"] == "completed", efficiency
+    assert [r["Efficiency"] for r in efficiency["results"]] == [15, None, None]
+    assert efficiency["validation"]["passed"]
+    followup = ask(client, transport, "What is the average Efficiency?", conversation_id=efficiency["conversation_id"])
+    assert followup["status"] == "completed", followup
+    assert followup["results"][0]["value"] == 15
+    invalid = ask(client, transport, "Create Efficiency = Distance / Nonexistent")
+    assert invalid["status"] == "needs_clarification"
+
+
+def test_ai_can_plan_a_compound_business_question(client):
+    calls = []
+    def reply(request):
+        payload = json.loads(request.content)
+        calls.append(payload["model"])
+        plan = AnalyticalPlan(operation="group_aggregate", aggregation="sum", metric="Net",
+                              group_by=["Store"], limit=1, sort={"field": "result", "direction": "desc"},
+                              calculations=[{"name": "Net", "left": "Revenue", "operator": "subtract", "right": "Cost"}])
+        projected = plan.model_dump(include={"operation", "calculations", "metric", "aggregation", "group_by", "filters", "limit", "clarification"})
+        return completion(payload["model"], {**projected, "metric": "net profit", "order": "desc"})
+
+    tasks = AITasks(GroqProvider(Settings(_env_file=None, groq_api_key="mock", groq_model="test/model"),
+                                 transport=httpx.MockTransport(reply)))
+    app.dependency_overrides[get_ai_tasks] = lambda: tasks
+    url = upload(client, b"Store,Revenue,Cost\nA,120,80\nB,100,20\nA,90,70\n")
+    answer = ask(client, url, "Which store keeps the most money after accounting for revenue and cost?", use_ai=True)
+    assert answer["status"] == "completed", answer
+    assert calls == ["test/model"]
+    assert answer["results"][0]["groups"] == ["B"]
+    assert answer["results"][0]["value"] == 80
+    assert answer["validation"]["passed"]
+
+
 def test_median_income_resolves_the_lpa_unit_without_groq(client):
     url = upload(client, b"age,income_lpa,city\n18,5,Pune\n32,10,Delhi\n47,50,Mumbai\n")
     result = ask(client, url, "What is the median income?", use_ai=False)

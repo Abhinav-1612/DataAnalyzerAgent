@@ -27,6 +27,7 @@ class WorkflowState(TypedDict, total=False):
     user_question: str
     analysis_plan: dict
     analytical_plan: dict
+    descriptive_alternative: bool
     previous_analytics: dict
     analytics_result: dict
     analytics_chart: list[dict]

@@ -3,6 +3,8 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from math import isclose, isfinite
+import operator as arithmetic
+import re
 from pathlib import Path
 from threading import Event, Timer
 
@@ -39,6 +41,7 @@ class PreparedAnalytics:
     quality_rows: int | None = None
     aggregate: PreparedAnalysis | None = None
     assumptions: list[str] = field(default_factory=list)
+    formula_checks: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _groups(plan: AnalyticalPlan, columns: dict) -> None:
@@ -208,6 +211,27 @@ def _label_value(values: pd.Series, candidate: str) -> str:
 
 def prepare(path: Path, profile: SemanticProfile, plan: AnalyticalPlan, selection: dict | None) -> PreparedAnalytics:
     columns = public_columns(profile)
+    inputs = []
+    reserved = {col.column_name.casefold() for col in profile.columns} | {"row_number"}
+    operations = {"add": (arithmetic.add, "+"), "subtract": (arithmetic.sub, "-"),
+                  "multiply": (arithmetic.mul, "*"), "divide": (arithmetic.truediv, "/")}
+    for step in plan.calculations:
+        if step.name.casefold() in reserved:
+            raise NeedsClarification("Choose a new, distinct name for each calculated column.")
+        template = None
+        for operand in (step.left, step.right):
+            if operand in columns and columns[operand].role == "numerical_measure":
+                template = columns[operand]
+                inputs.append(operand)
+            elif operand in columns or not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", operand) or not isfinite(float(operand)):
+                raise NeedsClarification("Each calculation must use available numerical columns, earlier steps, or finite constants.")
+        if template is None:
+            raise NeedsClarification("Each calculated column must depend on a dataset measure.")
+        columns[step.name] = template.model_copy(update={"column_name": step.name})
+        reserved.add(step.name.casefold())
+    derived = {step.name for step in plan.calculations}
+    if derived and (plan.metric not in derived or plan.operation in {"missingness", "clarify"}):
+        raise NeedsClarification("Choose the calculated measure to analyze.")
     _validate(plan, columns)
     cohort = selection if plan.use_previous_selection else None
     if plan.use_previous_selection and (
@@ -227,13 +251,33 @@ def prepare(path: Path, profile: SemanticProfile, plan: AnalyticalPlan, selectio
         *(name for name in [plan.metric, plan.comparison_metric, plan.time_column] if name),
         *(predicate.column for predicate in plan.filters), *quality_names, *([cohort["column"]] if cohort else []),
     ]))
+    names = list(dict.fromkeys(name for name in [*names, *inputs] if name not in derived))
     raw, size = _load(path, names)
+    if derived and (raw.memory_usage(deep=True).sum() + 8 * size * (len(derived) + 4)) > MAX_PROJECTED_BYTES:
+        raise NeedsClarification("The calculated columns exceed the analysis memory budget. Use a smaller dataset.")
     union = {name: f"c{i}" for i, name in enumerate(names)}
     kinds = {name: _kind(profile, name) for name in names}
     data = pd.DataFrame(index=raw.index)
     data["_row"] = np.arange(size, dtype=np.int64)
     for name in names:
         data[union[name]] = _normal(raw[name], kinds[name])
+    checks = []
+    for index, step in enumerate(plan.calculations):
+        def operand(name):
+            if name in union:
+                alias = union[name]
+                return data[alias].astype("float64"), f"CAST({alias} AS DOUBLE)"
+            return float(name), repr(float(name))
+
+        lhs, left_sql = operand(step.left)
+        rhs, right_sql = operand(step.right)
+        calculate, symbol = operations[step.operator]
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            values = calculate(lhs, rhs)
+        alias = f"derived_{index}"
+        data[alias] = values.where(np.isfinite(values))
+        union[step.name], kinds[step.name] = alias, "number"
+        checks.append((alias, f"({left_sql} {symbol} {right_sql})"))
     try:
         predicates = []
         for predicate in plan.filters:
@@ -258,6 +302,7 @@ def prepare(path: Path, profile: SemanticProfile, plan: AnalyticalPlan, selectio
         data[alias] = raw[name].isna()
         quality[name] = alias
     prepared = PreparedAnalytics(plan, data, union, predicates, quality=quality, assumptions=assumptions)
+    prepared.formula_checks = checks
     if plan.operation not in AGGREGATES:
         return prepared
 
@@ -381,6 +426,10 @@ def _run_statistics(prepared: PreparedAnalytics) -> dict:
     args = [value for _, _, value in prepared.predicates]
     with _database(prepared.data) as db:
         matched = db.execute(f"SELECT count(*) FROM dataset WHERE {where}", args).fetchone()[0]
+        if plan.operation == "derive":
+            alias = prepared.aliases[plan.metric]
+            rows = db.execute(f"SELECT _row + 1, {alias} FROM dataset WHERE {where} ORDER BY _row LIMIT ?", [*args, plan.limit]).fetchall()
+            return _basic_result([{"row_number": i, plan.metric: json_value(v)} for i, v in rows], matched)
         if plan.operation == "missingness":
             names = list(prepared.quality)
             if not names:
@@ -440,6 +489,11 @@ def _independent(prepared: PreparedAnalytics) -> dict:
         counts = {name: max(0, count) for name, count in prepared.quality.items()}
         return _basic_result(_rank_missing(counts, prepared.quality_rows, plan), prepared.quality_rows)
     frame = _pandas_filtered(prepared)
+    if plan.operation == "derive":
+        alias = prepared.aliases[plan.metric]
+        rows = [{"row_number": int(i) + 1, plan.metric: json_value(v)}
+                for i, v in frame[alias].head(plan.limit).items()]
+        return _basic_result(rows, len(frame))
     if plan.operation == "missingness":
         counts = {name: int(frame[alias].sum()) for name, alias in prepared.quality.items()}
         return _basic_result(_rank_missing(counts, len(frame), plan), len(frame))
@@ -490,5 +544,15 @@ def _equivalent(left, right) -> bool:
 
 
 def verify(prepared: PreparedAnalytics, observed: dict) -> bool:
+    if prepared.formula_checks:
+        with _database(prepared.data) as db:
+            for alias, expression in prepared.formula_checks:
+                mismatch = db.execute(
+                    f"SELECT count(*) FROM (SELECT {alias} AS actual, {expression} AS expected FROM dataset) "
+                    "WHERE CASE WHEN expected IS NULL OR NOT isfinite(expected) THEN actual IS NOT NULL "
+                    "ELSE actual IS NULL OR abs(actual - expected) > 1e-10 + 1e-9 * abs(expected) END"
+                ).fetchone()[0]
+                if mismatch:
+                    return False
     return (verify_aggregation(prepared.aggregate, observed) if prepared.aggregate is not None
             else _equivalent(_independent(prepared), observed))

@@ -6,7 +6,7 @@ from app.schemas.analytics import AnalyticalPlan
 from app.schemas.semantic import SemanticProfile
 from app.services.analytics_planning import (
     NeedsClarification, asks_for_column_count, asks_for_column_names, asks_for_numeric_summary,
-    plan_analytics, requested_chart,
+    normalized, plan_analytics, requested_chart,
 )
 from app.services.analytics_results import summarize
 from app.services.dataset_storage import dataset_artifact, get_dataset
@@ -62,15 +62,22 @@ def planning(state: WorkflowState, context: WorkflowContext):
             },
         }, {"operation": "numeric_summary", "source": "dataset_artifact"}, []
     prior = state.get("previous_analytics")
+    dataset = get_dataset(context.db, state["dataset_id"], context.owner_id)
+    if dataset.current_version != state["dataset_version"]:
+        raise ValueError("The dataset version changed before query planning.")
+    columns = (dataset.profile_json or {}).get("columns", [])
+    context.db.rollback()
     plan, source = plan_analytics(state["user_question"], profile, prior,
-                                  state.get("relevant_message_history", []), context.ai, state["use_ai"])
+                                  state.get("relevant_message_history", []), context.ai, state["use_ai"],
+                                  columns, state.get("preferred_visualization"))
     named_chart = requested_chart(state["user_question"])
     preference = named_chart if named_chart != "auto" else state.get("preferred_visualization")
     if preference and preference != "auto":
         plan = plan.model_copy(update={"visualization": preference})
-    updates: WorkflowState = {"analytical_plan": plan.model_dump(mode="json")}
-    if named_chart != "auto":
-        updates["visualize"] = named_chart not in {"none", "table"}
+    updates: WorkflowState = {"analytical_plan": plan.model_dump(mode="json"),
+                              "descriptive_alternative": source == "descriptive_alternative"}
+    if preference and preference != "auto":
+        updates["visualize"] = preference not in {"none", "table"}
     if plan.operation == "clarify":
         updates["terminal_status"] = "needs_clarification"
     return updates, {"operation": plan.operation, "source": source}, []
@@ -130,6 +137,16 @@ def _draft(plan: AnalyticalPlan, state: WorkflowState) -> dict:
     )})
     draft = summarize(visible_plan, state["analytics_result"], figure.get("data", []) if isinstance(figure, dict) else [],
                       state.get("analytics_assumptions", []))
+    if state.get("descriptive_alternative"):
+        wording = f" {normalized(state['user_question'])} "
+        counts = [f"{row['groups'][0]} ({row['value']} {'record' if row['value'] == 1 else 'records'})" for row in draft["results"]
+                  if f" {normalized(str(row['groups'][0]))} " in wording]
+        limitation = "Group counts alone cannot establish individual need or justify an eligibility decision."
+        if counts:
+            draft["answer"] = limitation + " The dataset includes " + ", ".join(counts) + "."
+        else:
+            draft["answer"] = limitation + " " + draft["answer"]
+        draft["limitations"].append(limitation)
     if (state.get("previous_analytics") or {}).get("from_dataset_history"):
         draft["assumptions"].append("This chart request uses the latest completed analysis for this dataset version.")
     if state.get("analytics_chart_note"):

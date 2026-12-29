@@ -165,6 +165,11 @@ def _select_encoding(plan: AnalyticalPlan, result: dict, preference: str) -> Enc
     rows = result["rows"]
     if preference in {"none", "table"} or not rows:
         return None
+    if plan.operation == "derive":
+        if preference in {"bar", "horizontal_bar"}:
+            return _bar([str(row["row_number"]) for row in rows], [row[plan.metric] for row in rows],
+                        [1 for _ in rows], label(plan.metric), "Dataset row", label(plan.metric), preference)
+        return None
     if plan.operation == "distribution":
         return _distribution(plan, result, preference)
     if plan.operation in {"correlation", "correlation_matrix"}:

@@ -289,6 +289,12 @@ For example, a dataset with a recurring `Country` column and numeric `Rainfall_m
 
 The next request after cleaning or restoring a dataset analyzes its new version. Unknown IDs or missing artifacts return `404`. If the current version changes during recomputation, the request returns `409` and can be retried.
 
+## Calculated measures in dataset chat
+
+Dataset chat supports up to eight ordered arithmetic steps per query. A step can add, subtract, multiply or divide numerical columns, earlier steps, and finite decimal constants. The executor calculates each value per row. DuckDB checks the calculated column against the operands before the critic releases the answer. Missing inputs, zero denominators, and non-finite results produce missing values.
+
+For example, ask `Create a new column Efficiency = Distance / Fuel`, then `What is the average Efficiency?` in the same conversation. Or ask `Total of Quantity times (Unit Price minus Discount) by Region` and select a bar chart. Each example uses column names from its own dataset. Calculated columns belong to the analysis and its follow-up context. The uploaded file and cleaned dataset versions retain their stored schema. A row preview returns at most the plan's row limit, while aggregates process the matching dataset rows within the configured resource limits.
+
 ## Optional Groq integration
 
 Set `GROQ_API_KEY` in the backend's local `.env` file and restart the backend. `GROQ_MODEL` defaults to `openai/gpt-oss-120b` and `GROQ_FALLBACK_MODEL` to `openai/gpt-oss-20b`. Both models support [Groq strict structured outputs](https://console.groq.com/docs/structured-outputs). Select other models only if they support strict JSON schema on your Groq account.

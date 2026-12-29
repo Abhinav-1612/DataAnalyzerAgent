@@ -19,7 +19,10 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
     rows = result["rows"]
     insights = []
     limitations = []
-    if plan.operation == "missingness":
+    if plan.operation == "derive":
+        answer = f"Calculated {plan.metric} for {result['matched_rows']} matching rows. Showing {len(rows)} rows in dataset order."
+        definition = "One calculated value per matching record."
+    elif plan.operation == "missingness":
         observable = [row for row in rows if row["missing_percentage"] is not None]
         top = max(observable, key=lambda row: row["missing_percentage"]) if observable else None
         answer = (
@@ -129,6 +132,12 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
                 answer = f"{name} has the {rank} returned result at {_format(first['value'])}{suffix}."
             else:
                 preview = "; ".join(f"{_label(row['groups'])}: {_format(row['value'])}{suffix}" for row in usable[:3])
+                if plan.aggregation == "count_rows" and result["matched_rows"]:
+                    preview = "; ".join(
+                        f"{_label(row['groups'])}: {_format(row['value'])} ({100 * row['value'] / result['matched_rows']:.1f}%)"
+                        for row in usable[:3]
+                    )
+                    definition += " Each share uses all matching rows as the denominator."
                 answer = f"Compared {len(usable)} returned groups. {preview}."
         if result["group_by"]:
             assumptions = [*assumptions, f"Results are grouped by {', '.join(result['group_by'])}."]
@@ -142,6 +151,12 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
                     unit = " percentage points" if plan.aggregation == "percentage" else ""
                     insights.append(f"Net change from {start['groups'][0]} to {end['groups'][0]}: {_format(change)}{unit}.")
                     limitations.append("The trend describes the earliest and latest returned periods.")
+    if plan.calculations:
+        symbols = {"add": "+", "subtract": "−", "multiply": "×", "divide": "÷"}
+        definition += " " + ". ".join(
+            f"{s.name} = {s.left} {symbols[s.operator]} {s.right}" for s in plan.calculations
+        ) + "."
+        assumptions = [*assumptions, "Formulas are applied per row before aggregation. Missing inputs, division by zero and non-finite results yield missing values."]
     if not insights:
         insights.append(f"{result['matched_rows']} rows matched the analysis scope.")
     return {"answer": answer, "metric_definition": definition, "results": rows,
