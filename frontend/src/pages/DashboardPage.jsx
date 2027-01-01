@@ -6,6 +6,7 @@ import { useWorkspace } from '../context/workspace'
 import useResource from '../hooks/useResource'
 import { analysisLink, number, percent } from '../utils/format'
 import DashboardCard from '../components/DashboardCard'
+import Waves from '../components/Waves'
 import DatasetUpload from '../components/DatasetUpload'
 import { AnalysisList, DatasetList } from '../components/WorkspaceLists'
 import { Dialog, EmptyState, Heading, Panel, ResourceState } from '../components/UI'
@@ -21,8 +22,9 @@ export default function DashboardPage() {
   const history = useResource(useCallback((signal) => getHistory({ limit: 5 }, signal), []))
   const quality = useResource(useCallback(async (signal) => {
     if (!sampleIds) return []
-    const records = await Promise.allSettled(sampleIds.split(',').map((id) => getProfile(id, signal)))
-    const loaded = records.filter((entry) => entry.status === 'fulfilled').map((entry) => entry.value)
+    const ids = sampleIds.split(',')
+    const records = await Promise.allSettled(ids.map((id) => getProfile(id, signal)))
+    const loaded = records.flatMap((entry, i) => entry.status === 'fulfilled' ? [{ ...entry.value, id: ids[i] }] : [])
     if (!loaded.length) throw records[0].reason
     return loaded
   }, [sampleIds]))
@@ -43,10 +45,14 @@ export default function DashboardPage() {
     </Heading>
     <section className="welcome-grid">
       <div className="welcome-card">
+        <Waves compact />
         <div className="welcome-copy">
           <h2>Welcome, <span>{settings.name.trim().split(/\s+/)[0] || 'Analyst'}</span></h2>
           <p>Explore your datasets, check data quality, and ask questions in plain English.</p>
-          <Link className="button primary" to={analysisLink(latest)}>Start an analysis <ArrowRight size={16} /></Link>
+          <div className="welcome-actions">
+            <Link className="button primary" to={analysisLink(latest)}>Start an analysis <ArrowRight size={16} /></Link>
+            {!!profiles.length && <a className="text-link" href="#quality-snapshot">Explore quality ↓</a>}
+          </div>
         </div>
       </div>
       <Panel title="Quick upload" className="quick-panel">
@@ -56,7 +62,7 @@ export default function DashboardPage() {
     <div className="dashboard-metrics">
       <DashboardCard title="Datasets" value={number(datasets.data?.length)} note="Available in this workspace" icon={Database} />
       <DashboardCard title="Data completeness" value={totalCells ? percent(100 * (totalCells - missing) / totalCells) : '—'}
-        note={profiles.length ? 'Across ' + profiles.length + ' recent datasets' : 'Upload a dataset to measure'} icon={ShieldCheck} tone="mint" />
+        note={profiles.length === 1 ? 'Across 1 recent dataset' : profiles.length ? 'Across ' + profiles.length + ' recent datasets' : 'Upload a dataset to measure'} icon={ShieldCheck} tone="mint" />
       <DashboardCard title="Missing cells" value={profiles.length ? number(missing) : '—'} note="In the recent dataset profiles" icon={Database} tone="amber" />
       <DashboardCard title="Duplicate rows" value={profiles.length ? number(duplicates) : '—'} note="In the recent dataset profiles" icon={Layers} tone="violet" />
     </div>
@@ -69,6 +75,7 @@ export default function DashboardPage() {
         <ResourceState resource={history}>{(entries) => <AnalysisList items={entries} />}</ResourceState>
       </Panel>
     </div>
+    {!!profiles.length && <QualitySnapshot profiles={profiles} datasets={recent} />}
     <Panel title="Suggested questions" description={latest ? 'Based on ' + recent[0].name : 'Questions are generated from your dataset profile.'}>
       <ResourceState resource={suggestions}>{(questions) => questions.length > 0
         ? <div className="suggestion-grid">{questions.slice(0, 4).map((item) =>
@@ -78,6 +85,32 @@ export default function DashboardPage() {
         : <EmptyState compact icon={MessageSquareText} title="No suggested questions yet" description="Upload a dataset to get questions based on its columns." />}</ResourceState>
     </Panel>
     {uploadOpen && <Dialog title="Upload dataset" close={() => setUploadOpen(false)}><DatasetUpload onUploaded={uploaded} /></Dialog>}
+  </div>
+}
+
+function QualitySnapshot({ profiles, datasets }) {
+  const [duplicates, setDuplicates] = useState(false)
+  return <div id="quality-snapshot" tabIndex={-1}>
+    <Panel title="Dataset quality" className="quality-snapshot"
+      description={duplicates ? 'Share of rows that repeat an earlier row.' : 'Share of cells that contain a value.'}
+      action={<div className="quality-options" role="group" aria-label="Quality metric">
+        <button aria-pressed={!duplicates} onClick={() => setDuplicates(false)}>Completeness</button>
+        <button aria-pressed={duplicates} onClick={() => setDuplicates(true)}>Duplicates</button>
+      </div>}>
+      {profiles.map(profile => {
+        const item = datasets.find(dataset => dataset.dataset_id === profile.id)
+        if (!item) return null
+        const total = duplicates ? profile.row_count : profile.row_count * profile.column_count
+        const count = duplicates ? profile.duplicate_row_count : total - profile.missing_value_count
+        const rate = total ? count / total * 100 : null
+        return <Link className="snapshot-row" key={profile.id} to={'/datasets/' + profile.id + '/quality'}>
+          <span><strong>{item.name || item.original_filename}</strong>
+            <small>{number(count)} of {number(total)} {duplicates ? 'rows repeated' : 'cells filled'}</small></span>
+          <span className="quality-track" aria-hidden="true"><span style={{ width: (rate ?? 0) + '%' }} /></span>
+          <strong>{rate === null ? '—' : percent(rate)}</strong><ArrowRight size={16} />
+        </Link>
+      })}
+    </Panel>
   </div>
 }
 

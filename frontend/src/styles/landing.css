@@ -36,7 +36,8 @@
 .forge-access .forge-login:hover { background: #1349c2; }
 .forge-access button:first-child:hover { color: var(--blue); }
 @media (max-width: 370px) {
-  .forge-logo svg { display: none; }
+  .forge-logo .brand-mark { width: 24px; height: 24px; }
+  .forge-logo { gap: 3px; }
   .forge-access { font-size: 14px; }
 }
 body:has(.auth-dialog[open]) { overflow: hidden; }

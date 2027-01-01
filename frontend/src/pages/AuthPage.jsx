@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, ChartNoAxesCombined, X } from 'lucide-react'
+import { ArrowRight, X } from 'lucide-react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { ErrorState } from '../components/UI'
 import { useSession } from '../context/session'
@@ -39,7 +39,7 @@ export default function AuthPage({ registration = false, onModeChange }) {
     }
   }
 
-  const brand = <><span className="brand-mark"><ChartNoAxesCombined size={21} /></span><span>InsightForge<span className="brand-ai"> AI</span></span></>
+  const brand = <><img className="brand-mark" width="36" height="36" src="/insightforge.svg" alt="" /><span>InsightForge<span className="brand-ai"> AI</span></span></>
   const switchLabel = registration ? 'Sign in' : 'Create an account'
   const panel =
     <section className="panel auth-panel" aria-labelledby="auth-title">

@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, ChevronRight, Database, FileText, History, House, Plus, Settings2, X } from 'lucide-react'
+import { ChevronRight, Database, FileText, History, House, Plus, Settings2, X } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
 import { useWorkspace } from '../context/workspace'
 
@@ -17,7 +17,7 @@ export default function Sidebar({ open, close }) {
   return <aside className={'sidebar ' + (open ? 'sidebar-open' : '')} aria-label="Workspace navigation">
     <div className="brand-row">
       <Link to="/welcome" className="brand" title="View landing page" onClick={close}>
-        <span className="brand-mark"><ChartNoAxesCombined size={21} strokeWidth={2.35} /></span>
+        <img className="brand-mark" width="48" height="48" src="/insightforge.svg" alt="" />
         <span className="brand-wordmark">InsightForge<span className="brand-ai"> AI</span></span>
       </Link>
       <p className="brand-caption">Your AI data analyst</p>

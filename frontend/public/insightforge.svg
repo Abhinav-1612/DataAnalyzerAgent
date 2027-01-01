@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="sky" x1="4" y1="0" x2="42" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4888ff"/><stop offset=".5" stop-color="#254be3"/><stop offset="1" stop-color="#122788"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="16" x2="0" y2="39" gradientUnits="userSpaceOnUse">
+      <stop stop-color="white"/><stop offset="1" stop-color="#79e6ff"/>
+    </linearGradient>
+  </defs>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .fin { transform-origin: 24px 38px; animation: rise 5s cubic-bezier(.3,0,.2,1) infinite; }
+      .middle { animation-delay: .14s }
+      .last { animation-delay: .28s }
+      .star { transform-origin: 35px 11px; animation: shine 5s ease-in-out infinite; }
+    }
+    @keyframes rise { 0%,32%,100% { transform: scaleY(1) } 12% { transform: scaleY(.57) } }
+    @keyframes shine { 0%,16% { transform: scale(.8) } 28% { transform: scale(1.23) rotate(90deg) } 40%,100% { transform: rotate(180deg) } }
+  </style>
+  <rect width="48" height="48" rx="13" fill="url(#sky)"/>
+  <path d="M0 30Q29 28 44 4Q48 7 48 13V35Q48 48 35 48H13Q0 48 0 35Z" fill="#102493" opacity=".25"/>
+  <g fill="url(#ice)">
+    <path class="fin" d="M9 28l7-5v15H9z"/>
+    <path class="fin middle" d="M20 20l7-5v23h-7z"/>
+    <path class="fin last" d="M31 25l7-5v18h-7z"/>
+  </g>
+  <path class="star" fill="#fff" d="M35 3c1.1 5.7 2.3 6.9 8 8-5.7 1.1-6.9 2.3-8 8-1.1-5.7-2.3-6.9-8-8 5.7-1.1 6.9-2.3 8-8Z"/>
+</svg>

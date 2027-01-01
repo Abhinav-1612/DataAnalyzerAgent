@@ -92,6 +92,14 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
     const welcome = page.locator('.welcome-card')
     await welcome.waitFor(timeout)
+    assert.ok(await page.locator('.sidebar img.brand-mark').evaluate(async image => {
+      await image.decode()
+      return image.naturalWidth > 0
+    }))
+    const wave = page.locator('.workspace-waves')
+    const waveFrame = () => wave.evaluate(canvas => canvas.toDataURL())
+    const initial = await waveFrame()
+    await page.waitForFunction(frame => document.querySelector('.workspace-waves').toDataURL() !== frame, initial, timeout)
     const hero = await welcome.evaluate((card) => getComputedStyle(card, '::before').backgroundImage)
     const source = hero.match(/url\("([^"]+)"\)/)?.[1]
     assert.match(source, /analytics-daylight.*\.jpg/)
@@ -109,6 +117,10 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     assert.ok(background.includes(source))
     await page.emulateMedia({ reducedMotion: 'reduce' })
     assert.equal(await welcome.evaluate((card) => getComputedStyle(card).animationName), 'none')
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    const still = await waveFrame()
+    await page.waitForTimeout(160)
+    assert.ok((await waveFrame()) === still, 'Reduced motion keeps the waves still')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('link', { name: 'Settings' }).waitFor(timeout)
     assert.equal(await page.evaluate(() => localStorage.getItem('access_token')), null)
@@ -240,6 +252,15 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
   await step('dashboard live data, XLSX preview, errors, themes and mobile navigation', async () => {
     await link('Dashboard').click()
     await heading('Recent datasets').waitFor(timeout)
+    await page.locator('a[href="#quality-snapshot"]').click()
+    const snapshot = page.locator('#quality-snapshot')
+    await snapshot.getByText(/cells filled/).first().waitFor(timeout)
+    await snapshot.getByRole('button', { name: 'Duplicates' }).click()
+    await snapshot.getByText(/rows repeated/).first().waitFor(timeout)
+    await snapshot.getByRole('button', { name: 'Completeness' }).click()
+    assert.ok(await snapshot.locator('.snapshot-row').first().evaluate(row =>
+      row.querySelector('svg').getBoundingClientRect().left > row.querySelector('.quality-track').getBoundingClientRect().right))
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
     await page.getByText('Give me a complete statistical summary of the numerical columns.', { exact: true }).waitFor(timeout)
     await screenshot(page, 'dashboard')
     await page.getByLabel('Dataset file').first().setInputFiles(fixture('sample.xlsx'))
