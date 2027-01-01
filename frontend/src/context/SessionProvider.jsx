@@ -4,6 +4,7 @@ import { ErrorState, LoadingSkeleton } from '../components/UI'
 import useResource from '../hooks/useResource'
 import { getAccount, login, logout, register } from '../services/api'
 import { Session, useSession } from './session'
+import LandingPage from '../pages/LandingPage'
 
 export default function SessionProvider({ children }) {
   const stored = useResource(getAccount)
@@ -35,5 +36,6 @@ export default function SessionProvider({ children }) {
 export function RequireAccount() {
   const { account } = useSession()
   const location = useLocation()
+  if (!account && location.pathname === '/') return <LandingPage />
   return account ? <Outlet /> : <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
 }

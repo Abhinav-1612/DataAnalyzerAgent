@@ -32,7 +32,7 @@ function spawnServer(name, file, args, cwd, env) {
     stream.on('data', (chunk) => { output = (output + chunk).slice(-5000) })
   }
   async function waitFor(url) {
-    for (let attempt = 0; attempt < 100 && child.exitCode === null; attempt += 1) {
+    for (let attempt = 0; attempt < 250 && child.exitCode === null; attempt += 1) {
       try {
         if ((await fetch(url, { signal: AbortSignal.timeout(1000) })).ok) return
       } catch {

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRight, ChartNoAxesCombined } from 'lucide-react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { ErrorState } from '../components/UI'
@@ -12,6 +12,7 @@ export default function AuthPage({ registration = false }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const next = location.state?.from
+  useEffect(() => { window.scrollTo(0, 0) }, [])
   if (account) return <Navigate to={typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') ? next : '/'} replace />
 
   async function submit(event) {
@@ -30,7 +31,7 @@ export default function AuthPage({ registration = false }) {
 
   return <main className="auth-page">
     <section className="panel auth-panel" aria-labelledby="auth-title">
-      <div className="brand"><span className="brand-mark"><ChartNoAxesCombined size={21} /></span><span>InsightForge<span className="brand-ai"> AI</span></span></div>
+      <Link to="/" className="brand"><span className="brand-mark"><ChartNoAxesCombined size={21} /></span><span>InsightForge<span className="brand-ai"> AI</span></span></Link>
       <h1 id="auth-title">{registration ? 'Create your account' : 'Sign in'}</h1>
       <p>{registration ? 'Create a private workspace for your datasets and analyses.' : 'Open your datasets and analysis history.'}</p>
       {error && <ErrorState error={error} />}
