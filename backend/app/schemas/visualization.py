@@ -5,12 +5,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 ChartPreference = Literal[
+    "bubble", "pairwise", "map", "funnel",
     "auto", "bar", "horizontal_bar", "line", "area", "pie", "donut", "scatter",
     "histogram", "box", "heatmap", "correlation_heatmap", "table", "none",
+    "violin", "density", "ecdf", "treemap", "grouped_bar", "stacked_bar", "percent_stacked_bar", "waterfall", "stacked_area",
 ]
 ChartKind = Literal[
+    "bubble", "pairwise", "map", "funnel",
     "bar", "horizontal_bar", "line", "area", "pie", "donut", "scatter",
     "histogram", "box", "heatmap", "correlation_heatmap", "time_series", "indicator",
+    "violin", "density", "ecdf", "treemap", "grouped_bar", "stacked_bar", "percent_stacked_bar", "waterfall", "stacked_area",
 ]
 ValidationStage = Literal["plan", "execution", "visualization", "explanation"]
 

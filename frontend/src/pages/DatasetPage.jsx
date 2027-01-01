@@ -8,11 +8,13 @@ import { analysisLink, bytes, date, label, number, percent } from '../utils/form
 import CleaningWorkspace from '../components/CleaningWorkspace'
 import DashboardCard from '../components/DashboardCard'
 import DatasetProfileCharts from '../components/DatasetProfileCharts'
+import VisualizationGallery from '../components/VisualizationGallery'
 import { ColumnProfile, DatasetPreview, DataQualityPanel } from '../components/DatasetDetails'
 import { Dialog, EmptyState, ErrorState, Heading, Panel, ResourceState, StatusBadge } from '../components/UI'
 
 const tabs = [
   ['overview', 'Overview'], ['preview', 'Data Preview'], ['columns', 'Column Analysis'],
+  ['visualizations', 'Visualizations'],
   ['quality', 'Data Quality'], ['cleaning', 'Cleaning'], ['semantics', 'Semantic Insights'],
 ]
 
@@ -91,7 +93,7 @@ function DatasetContent({ original, tab }) {
     <Link className="text-link back-link" to="/datasets"><ArrowLeft size={16} /> My datasets</Link>
     <Heading title={dataset.name} description={dataset.original_filename + ' · Version ' + dataset.current_version}>
       {dataset.processing_status !== 'ready' && <StatusBadge status={dataset.processing_status} />}
-      <Link className="button primary" to={analysisLink(id)}><Sparkles size={17} /> Analyze dataset</Link>
+      <Link className="button primary" to={analysisLink(id)}><Sparkles size={17} /> Ask your data</Link>
     </Heading>
     <nav className="tab-list" aria-label="Dataset sections">
       {tabs.map(([key, title]) => <NavLink key={key} end to={root + '/' + key} className={({ isActive }) => isActive ? 'tab active' : 'tab'}>{title}</NavLink>)}
@@ -104,6 +106,7 @@ function DatasetContent({ original, tab }) {
         <DashboardCard title="Original size" value={bytes(dataset.file_size_bytes)} note={date(dataset.uploaded_at)} icon={FileSpreadsheet} />
       </div>
       <ResourceState resource={profile}>{(value) => <>
+        <VisualizationGallery id={id} version={dataset.current_version} compact />
         <DatasetProfileCharts profile={value} version={dataset.current_version} />
         <DataQualityPanel profile={value} compact />
       </>}</ResourceState>
@@ -117,6 +120,7 @@ function DatasetContent({ original, tab }) {
     {tab === 'quality' && <ResourceState resource={profile}>{(value) => <DataQualityPanel profile={value} />}</ResourceState>}
     {tab === 'cleaning' && <CleaningWorkspace id={id} version={dataset.current_version} onChanged={changed} />}
     {tab === 'semantics' && <SemanticInsights key={id + ':' + dataset.current_version} id={id} />}
+    {tab === 'visualizations' && <VisualizationGallery id={id} version={dataset.current_version} />}
     {confirm && <Dialog title="Delete dataset?" close={() => { if (!deleting) setConfirm(false) }}>
       <p className="muted">This permanently removes {dataset.name}, its saved versions, and its analyses.</p>
       {deleteError && <ErrorState error={deleteError} />}

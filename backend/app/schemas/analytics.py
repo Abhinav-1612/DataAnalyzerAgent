@@ -10,7 +10,7 @@ from app.schemas.ai import PlanFilter
 from app.schemas.visualization import AnalyticsValidation, ChartPreference, PlotlyFigure
 
 Operation = Literal["derive", "aggregate", "group_aggregate", "correlation", "distribution", "time_series",
-                    "period_comparison", "missingness", "outliers", "correlation_matrix", "welch_test", "clarify"]
+                    "period_comparison", "missingness", "outliers", "correlation_matrix", "points", "welch_test", "clarify"]
 Aggregation = Literal["none", "mean", "median", "sum", "min", "max", "count", "count_rows",
                       "count_distinct", "percentage"]
 

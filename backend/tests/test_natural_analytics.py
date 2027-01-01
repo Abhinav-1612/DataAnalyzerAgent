@@ -319,8 +319,8 @@ def test_query_projection_is_reused_and_category_percentage_has_an_explicit_deno
         projections.append(names)
         return loader(path, names)
 
-    monkeypatch.setattr(natural_analytics, "_load", tracked)
     url = upload(client)
+    monkeypatch.setattr(natural_analytics, "_load", tracked)
     response = ask(client, url, "What percentage of Region is East?")
     assert response["status"] == "completed", response
     assert response["results"][0]["value"] == pytest.approx(800 / 12)

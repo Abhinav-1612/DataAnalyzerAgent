@@ -28,7 +28,7 @@ from app.tools.analytical_execution import (
 
 AGGREGATES = {"aggregate", "group_aggregate", "time_series", "period_comparison"}
 NUMERIC_AGGREGATES = {"mean", "median", "sum", "min", "max"}
-MAX_PROJECTED_BYTES = 512 * 1024 * 1024
+MAX_PROJECTED_BYTES = settings.gallery_projection_mb * 1024 * 1024
 
 
 @dataclass
@@ -70,7 +70,16 @@ def _validate(plan: AnalyticalPlan, columns: dict) -> None:
         raise NeedsClarification("That operation does not take a separate aggregation.")
     if plan.operation != "correlation" and plan.comparison_metric:
         raise NeedsClarification("Choose one measure for this operation.")
-    if plan.operation == "correlation_matrix":
+    if plan.operation == "points":
+        names = plan.correlation_columns
+        if not 2 <= len(names) <= 5 or plan.visualization not in {"map","pairwise","bubble"}:
+            raise NeedsClarification("Select two to five measures for the point chart.")
+        if plan.visualization == "map":
+            if len(names) != 2 or names[0].casefold() not in {"lat","latitude"} or names[1].casefold() not in {"lon","lng","longitude"}:
+                raise NeedsClarification("Select latitude and longitude columns in degrees.")
+        elif any(columns[n].role != "numerical_measure" for n in names) or (plan.visualization == "bubble" and len(names) != 3):
+            raise NeedsClarification("Select one numerical measure for each chart channel.")
+    elif plan.operation == "correlation_matrix":
         if plan.metric or not 2 <= len(plan.correlation_columns) <= 8 or any(
             not name or columns[name].role != "numerical_measure" for name in plan.correlation_columns
         ):
@@ -374,7 +383,7 @@ def prepare(path: Path, profile: SemanticProfile, plan: AnalyticalPlan, selectio
 
 @contextmanager
 def _database(data: pd.DataFrame):
-    with duckdb.connect(config={"threads": 2, "memory_limit": "512MB", "enable_external_access": False}) as db:
+    with duckdb.connect(config={"threads": 2, "memory_limit": f"{settings.gallery_projection_mb}MB", "enable_external_access": False}) as db:
         db.register("dataset", data)
         expired = Event()
 
@@ -444,6 +453,21 @@ def _run_statistics(prepared: PreparedAnalytics) -> dict:
             expressions = ", ".join(f"count(*) FILTER (WHERE {prepared.quality[name]})" for name in names)
             counts = db.execute(f"SELECT {expressions} FROM dataset WHERE {where}", args).fetchone()
             return _basic_result(_rank_missing(dict(zip(names, counts, strict=True)), matched, plan), matched)
+        if plan.operation == "points":
+            names = plan.correlation_columns
+            expressions = [f"TRY_CAST({prepared.aliases[n]} AS DOUBLE) AS p{i}" for i,n in enumerate(names)]
+            channels = [f"p{i}" for i in range(len(names))]
+            valid = " AND ".join(f"isfinite({col})" for col in channels)
+            if plan.visualization == "map":
+                valid += " AND p0 BETWEEN -90 AND 90 AND p1 BETWEEN -180 AND 180"
+            if plan.visualization == "bubble":
+                valid += " AND p2 >= 0"
+            points = db.execute(
+                f"WITH p AS (SELECT _row, {', '.join(expressions)} FROM dataset WHERE {where}), "
+                f"v AS (SELECT *, row_number() OVER (ORDER BY _row)-1 AS i, count(*) OVER () AS n FROM p WHERE {valid}) "
+                f"SELECT {', '.join(channels)}, n FROM v WHERE i % CAST(ceil(n/512.0) AS BIGINT)=0 ORDER BY _row", args
+            ).fetchall()
+            return _basic_result([dict(zip(names,row[:-1])) for row in points], matched, usable=points[0][-1] if points else 0)
         if plan.operation == "correlation_matrix":
             rows = statistics.sql_matrix(db, plan.correlation_columns, prepared.aliases, where, args)
             return _basic_result(rows, matched, matrix_columns=plan.correlation_columns)
@@ -459,7 +483,8 @@ def _run_statistics(prepared: PreparedAnalytics) -> dict:
             size, coefficient = db.execute(f"SELECT count(*), corr({metric}, {other}) FROM {joint}", args).fetchone()
             value = statistics.bounded_correlation(coefficient, size)
             points = db.execute(
-                f"SELECT {metric}, {other} FROM {joint} ORDER BY _row LIMIT ?", [*args, plan.limit],
+                f"SELECT {metric}, {other} FROM (SELECT *, row_number() OVER (ORDER BY _row)-1 AS sample_index FROM {joint}) "
+                "WHERE sample_index % ? = 0 ORDER BY _row", [*args, max(1,(size+plan.limit-1)//plan.limit)],
             ).fetchall() if plan.visualization in {"scatter", "auto"} else []
             row = {"metric": plan.metric, "comparison_metric": plan.comparison_metric,
                    "correlation": value, "paired_rows": size}
@@ -468,7 +493,17 @@ def _run_statistics(prepared: PreparedAnalytics) -> dict:
             return _basic_result([row], matched,
                                  points=[[json_value(a), json_value(b)] for a, b in points])
         if plan.operation == "distribution":
-            return {**statistics.sql_distribution(db, base, metric, category, args, plan.bins), "matched_rows": matched}
+            result = statistics.sql_distribution(db, base, metric, category, args, plan.bins)
+            if plan.visualization in {"violin", "density", "ecdf"}:
+                group = category or "NULL"
+                points = db.execute(
+                    f"SELECT g, v FROM (SELECT {group} AS g, {metric} AS v, _row, "
+                    f"row_number() OVER (PARTITION BY {group} ORDER BY _row)-1 AS i, "
+                    f"count(*) OVER (PARTITION BY {group}) AS n FROM {base}) "
+                    "WHERE i % CAST(ceil(n/512.0) AS BIGINT) = 0 ORDER BY _row", args,
+                ).fetchall()
+                result["sample"] = [[json_value(g), json_value(v)] for g, v in points]
+            return {**result, "matched_rows": matched}
         size = db.execute(f"SELECT count(*) FROM {base}", args).fetchone()[0]
         if size < 3:
             return _basic_result([], matched, observations=size, outlier_count=0, lower_bound=None, upper_bound=None)
@@ -496,6 +531,16 @@ def _independent(prepared: PreparedAnalytics) -> dict:
         counts = {name: max(0, count) for name, count in prepared.quality.items()}
         return _basic_result(_rank_missing(counts, prepared.quality_rows, plan), prepared.quality_rows)
     frame = _pandas_filtered(prepared)
+    if plan.operation == "points":
+        names = plan.correlation_columns
+        pts = frame[[prepared.aliases[n] for n in names]].apply(pd.to_numeric,errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()
+        pts.columns = names
+        if plan.visualization == "map":
+            pts = pts[pts.iloc[:,0].between(-90,90) & pts.iloc[:,1].between(-180,180)]
+        if plan.visualization == "bubble":
+            pts = pts[pts.iloc[:,2] >= 0]
+        sample = pts.iloc[::max(1,(len(pts)+511)//512)]
+        return _basic_result(sample.to_dict("records"),len(frame),usable=len(pts))
     if plan.operation == "derive":
         alias = prepared.aliases[plan.metric]
         rows = [{"row_number": int(i) + 1, plan.metric: json_value(v)}
@@ -517,7 +562,8 @@ def _independent(prepared: PreparedAnalytics) -> dict:
         other = prepared.aliases[plan.comparison_metric]
         pairs = frame[[metric, other]].dropna()
         coefficient, p_value = statistics.verify_pearson(pairs[metric], pairs[other], plan.significance)
-        points = [[json_value(a), json_value(b)] for a, b in pairs.head(plan.limit).itertuples(index=False, name=None)
+        stride = max(1,(len(pairs)+plan.limit-1)//plan.limit)
+        points = [[json_value(a), json_value(b)] for a, b in pairs.iloc[::stride].itertuples(index=False, name=None)
                   ] if plan.visualization in {"scatter", "auto"} else []
         row = {"metric": plan.metric, "comparison_metric": plan.comparison_metric,
                "correlation": coefficient, "paired_rows": len(pairs)}
@@ -526,7 +572,14 @@ def _independent(prepared: PreparedAnalytics) -> dict:
         return _basic_result([row], len(frame), points=points)
     size = len(series)
     if plan.operation == "distribution":
-        return {**statistics.pandas_distribution(frame, metric, category, plan.bins), "matched_rows": len(frame)}
+        result = statistics.pandas_distribution(frame, metric, category, plan.bins)
+        if plan.visualization in {"violin", "density", "ecdf"}:
+            valid = frame[frame[metric].notna()]
+            groups = valid.groupby(category, dropna=False, observed=True) if category else [(None, valid)]
+            points = [(idx, json_value(g), json_value(v)) for g, part in groups
+                      for idx, v in part[metric].iloc[::max(1, (len(part)+511)//512)].items()]
+            result["sample"] = [[g, v] for _, g, v in sorted(points)]
+        return {**result, "matched_rows": len(frame)}
     if size < 3:
         return _basic_result([], len(frame), observations=size, outlier_count=0, lower_bound=None, upper_bound=None)
     if plan.outlier_method == "iqr":

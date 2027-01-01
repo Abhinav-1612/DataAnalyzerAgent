@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     groq_max_retries: int = Field(default=2, ge=0, le=4)
     groq_max_retry_delay_seconds: float = Field(default=3.0, ge=0, le=15)
     workflow_max_analysis_rows: int = Field(default=1_000_000, gt=0)
+    gallery_projection_mb: int = Field(default=512, gt=0)
     workflow_query_timeout_seconds: float = Field(default=15.0, gt=0, le=120)
     database_url: str = "sqlite:///./insightforge.db"
     max_upload_size_mb: int = Field(default=50, gt=0)

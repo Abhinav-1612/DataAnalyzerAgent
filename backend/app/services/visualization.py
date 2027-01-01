@@ -4,6 +4,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
 from math import isfinite
+import numpy as np
+import re
 
 from app.schemas.analytics import AnalyticalPlan
 from app.schemas.visualization import ChartKind, PlotlyFigure
@@ -56,6 +58,33 @@ def _heatmap(x, y, cells, *, correlation=False, title, axes) -> Encoding | None:
 
 
 def _distribution(plan, result, preference):
+    if preference in {"density", "violin", "ecdf"} and result.get("sample"):
+        groups = defaultdict(list)
+        for category, value in result["sample"]:
+            groups[label(category) if plan.group_by else label(plan.metric)].append(value)
+        traces = []
+        for name, values in groups.items():
+            vals = np.sort(values)
+            if preference == "violin":
+                trace = dict(type="violin", y=values, box={"visible": True}, points=False)
+            elif preference == "ecdf":
+                trace = dict(type="scatter", mode="lines", line={"shape":"hv"}, x=vals.tolist(),
+                             y=(np.arange(1, len(vals)+1)/len(vals)).tolist())
+            else:
+                bandwidth = np.std(vals) * len(vals) ** (-0.2)
+                if not bandwidth > 0 or not np.isfinite(bandwidth):
+                    return None
+                grid = np.linspace(vals[0]-3*bandwidth, vals[-1]+3*bandwidth, 100)
+                density = np.exp(-0.5*((grid[:,None]-vals)/bandwidth)**2).mean(axis=1)/(bandwidth*np.sqrt(2*np.pi))
+                if not np.isfinite(density).all() or not np.isfinite(grid).all():
+                    return None
+                trace = dict(type="scatter", mode="lines", x=grid.tolist(), y=density.tolist())
+            traces.append({**trace, "name":name})
+        metric = label(plan.metric)
+        return Encoding(preference, traces, f"{preference.upper()} of {metric}",
+                        label(plan.group_by[0]) if preference == "violin" and plan.group_by else metric,
+                        {"violin":metric, "density":"Probability density", "ecdf":"Cumulative proportion"}[preference],
+                        note=f"Displays {len(result['sample'])} of {result['observations']} finite observations, systematically selected in dataset order (up to 512 per group).")
     series = result["rows"] if plan.group_by else [{
         "group": plan.metric, "bins": result["rows"], "observations": result["observations"], "box": result.get("box"),
     }]
@@ -142,6 +171,38 @@ def _aggregate(plan, result, preference):
         heatmap = _heatmap(x, y, cells, title=title + (f" ({suffix})" if suffix else ""), axes=tuple(map(label, groups)))
         if heatmap:
             return heatmap
+    complete = sum(r["observations"] for r in numeric) == result["matched_rows"]
+    if preference == "funnel" and len(groups) == 1 and plan.aggregation == "count_rows" and complete:
+        stages = [(re.match(r"^(\d+)\b",str(r["groups"][0])),r) for r in rows]
+        if all(m for m,_ in stages) and len({int(m[1]) for m,_ in stages}) == len(stages):
+            ordered = [r for _,r in sorted(stages,key=lambda pair:int(pair[0][1]))]
+            return Encoding("funnel",[dict(type="funnel",y=[_group(r["groups"]) for r in ordered],x=[r["value"] for r in ordered])],
+                            "Records by numbered stage","Records",label(groups[0]),note="Stage counts describe recorded observations. Measuring conversion requires linked events.")
+    if preference == "treemap" and len(groups) == 1 and complete and plan.aggregation in {"sum","count_rows"} and all(r["value"] >= 0 for r in numeric) and any(r["value"] for r in numeric):
+        return Encoding("treemap", [dict(type="treemap", labels=[_group(r["groups"]) for r in numeric],
+                         parents=[""]*len(numeric), values=[r["value"] for r in numeric])], title)
+    if preference == "waterfall" and len(groups) == 1 and plan.aggregation == "sum" and complete:
+        return Encoding("waterfall", [dict(type="waterfall", x=[_group(r["groups"]) for r in numeric],
+                        y=[r["value"] for r in numeric], measure=["relative"]*len(numeric))],title,label(groups[0]),title)
+    if len(groups) == 2 and preference in {"grouped_bar","stacked_bar","percent_stacked_bar","stacked_area"} and complete:
+        xs = list(dict.fromkeys(r["groups"][0] for r in numeric))
+        ys = list(dict.fromkeys(r["groups"][1] for r in numeric))
+        if len(ys) <= 12 and (preference == "grouped_bar" or plan.aggregation in {"sum","count_rows"} and all(r["value"] >= 0 for r in numeric)):
+            cells = {tuple(r["groups"]):r["value"] for r in numeric}
+            traces = []
+            for y in ys:
+                values = [cells.get((x,y), 0 if plan.aggregation == "count_rows" else None) for x in xs]
+                if preference == "percent_stacked_bar":
+                    totals = [sum(cells.get((x,c),0) for c in ys) for x in xs]
+                    values = [100*v/t if t and v is not None else None for v,t in zip(values,totals)]
+                trace = dict(type="bar",name=label(y),x=list(map(label,xs)),y=values)
+                if preference == "stacked_area":
+                    if plan.operation != "time_series" or any(v is None for v in values):
+                        return None
+                    trace.update(type="scatter",mode="lines",stackgroup="total")
+                traces.append(trace)
+            return Encoding(preference,traces,title,label(groups[0]),"Group share" if preference == "percent_stacked_bar" else title,
+                            "%" if preference == "percent_stacked_bar" else "")
     timeline = plan.operation == "time_series"
     ordered = timeline or (len(groups) == 1 and all(_number(r["groups"][0]) for r in numeric))
     if ordered and (preference in {"line", "area", "scatter"} or (timeline and preference == "auto")):
@@ -185,6 +246,17 @@ def _select_encoding(plan: AnalyticalPlan, result: dict, preference: str) -> Enc
     rows = result["rows"]
     if preference in {"none", "table"} or not rows:
         return None
+    if plan.operation == "points":
+        names = plan.correlation_columns
+        values = [[row[n] for row in rows] for n in names]
+        if plan.visualization == "map":
+            return Encoding("map",[dict(type="scattergeo",lat=values[0],lon=values[1],mode="markers")],"Recorded locations")
+        if plan.visualization == "bubble":
+            trace = dict(type="scatter",mode="markers",x=values[0],y=values[1],customdata=values[2],
+                         marker=dict(size=values[2],sizemode="area",sizeref=max(max(values[2]),1)/600,color=COLORS[0]))
+            return Encoding("bubble",[trace],f"{label(names[0])} versus {label(names[1])} by {label(names[2])}",label(names[0]),label(names[1]))
+        dims = [dict(label=label(n),values=v) for n,v in zip(names,values)]
+        return Encoding("pairwise",[dict(type="splom",dimensions=dims,showupperhalf=False)],"Pairwise measure relationships")
     if plan.operation == "derive":
         if preference in {"bar", "horizontal_bar"}:
             return _bar([str(row["row_number"]) for row in rows], [row[plan.metric] for row in rows],
@@ -228,6 +300,14 @@ def select_encoding(plan: AnalyticalPlan, result: dict, preference=None) -> Enco
 
 
 def _hover(encoding: Encoding, trace: dict) -> str:
+    if encoding.kind == "map":
+        return "Latitude %{lat:.5f}<br>Longitude %{lon:.5f}<extra></extra>"
+    if encoding.kind == "bubble":
+        return "%{x}, %{y}<br>Size: %{customdata}<extra></extra>"
+    if encoding.kind == "funnel":
+        return "%{y}<br>Records: %{x}<extra></extra>"
+    if trace["type"] == "treemap":
+        return "%{label}<br>%{value}<extra></extra>"
     if trace["type"] == "pie":
         return "%{label}<br>Value: %{value:.5g}<br>Share: %{percent}<br>Observations: %{customdata}<extra></extra>"
     if trace["type"] == "heatmap":
@@ -254,6 +334,8 @@ def _layout(encoding: Encoding) -> dict:
         layout[value_axis]["ticksuffix"] = encoding.suffix
     if encoding.kind == "horizontal_bar":
         layout["yaxis"]["autorange"] = "reversed"
+    if encoding.kind in {"grouped_bar","stacked_bar","percent_stacked_bar"}:
+        layout["barmode"] = "group" if encoding.kind == "grouped_bar" else "stack"
     if encoding.stacked:
         layout["barmode"] = "stack"
         layout[value_axis]["range"] = [0, 100]
@@ -273,8 +355,10 @@ def _trace_layout(encoding: Encoding, trace: dict, index: int) -> dict:
             style.update(zmin=-1, zmax=1)
     elif kind == "pie":
         style.update(marker={"colors": COLORS}, sort=False)
-    else:
+    elif kind != "waterfall" and "marker" not in trace:
         style["marker"] = {"color": COLORS[index % len(COLORS)]}
+        if kind == "treemap":
+            style["marker"] = {"colors": COLORS}
     if kind == "scatter":
         style["connectgaps"] = False
     if kind == "box":

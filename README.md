@@ -8,6 +8,8 @@ InsightForge AI is a private analytics workspace for CSV and Excel data. Profile
 
 ## Features
 
+- Uploading a dataset starts preparation of a ranked visualization gallery. The dataset overview shows two leading views. Open **Visualizations** for statistical distributions, relationships, grouped comparisons, time trends and data-quality views appropriate to the uploaded columns.
+- Customize measures, grouping, filters, sorting, chart type and presentation. Save a snapshot to reopen it after cleaning. Export chart images, result tables or the plotted data. [Visualization workspace and design audit](docs/visualization-workspace.md)
 - Account registration and sign-in with private datasets, conversations, and analysis history.
 - CSV and XLSX upload, dataset previews, detailed profiles, and candidate column meanings.
 - Cleaning previews, explicit approval, version history, and restoration of original data.

@@ -289,7 +289,19 @@ For example, a dataset with a recurring `Country` column and numeric `Rainfall_m
 
 The next request after cleaning or restoring a dataset analyzes its new version. Unknown IDs or missing artifacts return `404`. If the current version changes during recomputation, the request returns `409` and can be retried.
 
-## Decision questions in dataset chat
+## Visualization gallery and decision questions
+
+Dataset workspaces also expose a deterministic chart gallery. An upload schedules preparation after the response. The overview requests the two highest-ranked views, and the Visualizations tab lists the full selection. Changing a configuration recomputes only that chart. Opportunities are ranked by semantic role, usable observations, cardinality, missingness, relationships, profile outliers and overlap with other selected views.
+
+| Method and route under `/api/datasets/{id}` | Result |
+| --- | --- |
+| GET `/visualizations` | Current version, available fields, ranked candidate plans |
+| POST `/visualizations/{version}/render` | Validated analytical plan to verified figure, results, assumptions and version |
+| POST `/visualizations/{version}/save` | Bookmark a verified snapshot with display settings |
+| GET `/visualizations/saved` | Bookmarks owned through this dataset |
+| GET `/visualizations/saved/{bookmark_id}` | Reopen the saved version, including after cleaning |
+
+The cache lives alongside dataset artifacts. PNG export uses the Plotly toolbar. CSV export contains the analytical result rows. Point views indicate usable and displayed observation counts. Density, violin and ECDF views use deterministic sampling of at most 512 finite values per group. Coordinate maps require latitude and longitude in degrees. Funnels require explicitly numbered stages. The background warmup runs in the API process and interrupted renders can be requested again.
 
 When a question asks for a decision about named groups, the app can return a descriptive comparison. It filters to the named groups and, when a single relevant categorical outcome can be identified, reports the outcome count and percentage within each group. Missing outcome values have their own category. A stacked percentage bar chart shows the same verified shares. Eligibility, individual need, and recommended actions require decision criteria and supporting evidence.
 

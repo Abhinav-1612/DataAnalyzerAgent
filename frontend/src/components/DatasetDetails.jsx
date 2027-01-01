@@ -10,10 +10,17 @@ const PAGE_SIZE = 25
 
 export function DatasetPreview({ id }) {
   const [offset, setOffset] = useState(0)
-  const load = useCallback((signal) => getPreview(id, offset, PAGE_SIZE, signal), [id, offset])
+  const [search,setSearch] = useState('')
+  const [query,setQuery] = useState('')
+  const load = useCallback((signal) => getPreview(id, offset, PAGE_SIZE, signal,query), [id, offset, query])
   const resource = useResource(load)
   return <Panel title="Data preview" description="Values from the current dataset version.">
     <ResourceState resource={resource}>{(preview) => <>
+      <form className="button-row" onSubmit={e => {e.preventDefault();setOffset(0);setQuery(search.trim())}}>
+        <label className="field">Search dataset<input type="search" value={search} onChange={e => setSearch(e.target.value)} /></label>
+        <button className="button secondary small">Search</button>
+        {query && <button type="button" className="text-link" onClick={() => {setOffset(0);setSearch('');setQuery('')}}>Clear search</button>}
+      </form>
       <ResultTable columns={preview.columns} rows={preview.data} caption="Dataset preview" />
       <div className="table-footer"><span>{preview.returned_rows ? number(preview.offset + 1) + '–' + number(preview.offset + preview.returned_rows) : '0'} of {number(preview.total_rows)} rows</span>
         <div className="flex gap-2">

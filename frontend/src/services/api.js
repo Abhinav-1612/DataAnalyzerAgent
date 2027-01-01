@@ -30,7 +30,7 @@ export const getProvider = (signal) => data(api.get('/llm/health', { signal }))
 export const getDatasets = (signal) => data(api.get('/datasets', { signal }))
 export const getDataset = (id, signal) => data(api.get(dataset(id), { signal }))
 export const getProfile = (id, signal) => data(api.get(`${dataset(id)}/profile`, { signal })).then((result) => result.profile)
-export const getPreview = (id, offset, limit, signal) => data(api.get(`${dataset(id)}/preview`, { params: { offset, limit }, signal }))
+export const getPreview = (id, offset, limit, signal, search = '') => data(api.get(`${dataset(id)}/preview`, { params: { offset, limit, search }, signal }))
 export const getSemantics = (id, signal) => data(api.get(`${dataset(id)}/semantic-profile`, { signal, timeout: 60000 }))
 export const refreshSemantics = (id) => data(api.post(`${dataset(id)}/semantic-profile/refresh`, undefined, { timeout: 60000 }))
 export const getQuestions = (id, signal) => data(api.get(`${dataset(id)}/suggested-questions`, { signal, timeout: 60000 }))
@@ -66,3 +66,9 @@ export function errorMessage(error) {
 export const isCancelled = (error) => axios.isCancel(error) || error?.name === 'AbortError'
 
 export default api
+
+export const gallery = (id, signal) => data(api.get(dataset(id) + '/visualizations', { signal, timeout: 90000 }))
+export const renderView = (id, version, plan, signal) => data(api.post(dataset(id) + '/visualizations/' + version + '/render', plan, { signal, timeout: 120000 }))
+export const saveView = (id, version, bookmark) => data(api.post(dataset(id) + '/visualizations/' + version + '/save', bookmark))
+export const savedViews = (id, signal) => data(api.get(dataset(id) + '/visualizations/saved', { signal }))
+export const openView = (id, key, signal) => data(api.get(dataset(id) + '/visualizations/saved/' + key, { signal }))

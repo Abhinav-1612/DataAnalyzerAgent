@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.auth import CurrentUser
@@ -27,12 +27,14 @@ from app.services.dataset_storage import (
     create_dataset,
     delete_dataset,
     get_dataset,
+    dataset_artifact,
     list_datasets,
     read_preview,
     sanitize_filename,
 )
 from app.services.ingestion import DatasetIngestionError, SUPPORTED_EXTENSIONS
 from app.services.profiling import json_value
+from app.services.gallery import warm_gallery
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/datasets", tags=["datasets"])
@@ -77,6 +79,7 @@ OwnedDataset = Annotated[Dataset, Depends(owned_dataset)]
 
 @router.post("/upload", response_model=DatasetUploadResponse, status_code=status.HTTP_201_CREATED)
 def upload_dataset(
+    background: BackgroundTasks,
     file: Annotated[UploadFile, File(...)],
     db: Annotated[Session, Depends(get_db)],
     storage_root: Annotated[Path, Depends(get_storage_root)],
@@ -117,6 +120,7 @@ def upload_dataset(
             logger.error("Dataset upload failed (%s).", type(error).__name__)
             raise HTTPException(status_code=500, detail="Unable to store and profile the uploaded dataset.") from error
 
+        background.add_task(warm_gallery, db.get_bind(), dataset.id, dataset.current_version, storage_root)
         return DatasetUploadResponse(**_metadata(dataset).model_dump(), profile=dataset.profile_json or {})
     finally:
         if temporary_path and temporary_path.exists():
@@ -149,9 +153,23 @@ def preview_dataset(
     storage_root: Annotated[Path, Depends(get_storage_root)],
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+    search: Annotated[str, Query(max_length=200)] = "",
 ) -> DatasetPreviewResponse:
     try:
-        rows = read_preview(dataset, storage_root, offset, limit)
+        total = dataset.row_count or 0
+        if search.strip():
+            import duckdb
+            path = dataset_artifact(dataset, storage_root, dataset.storage_path)
+            quoted = ['"' + n.replace('"', '""') + '"' for n in dataset.normalized_column_names]
+            predicate = " OR ".join(f"contains(lower(CAST({name} AS VARCHAR)), lower(?))" for name in quoted)
+            args = [str(path), *([search.strip()] * len(quoted))]
+            source = " FROM read_parquet(?) WHERE " + predicate
+            with duckdb.connect(config={"threads": 1}) as connection:
+                total = connection.execute("SELECT count(*)" + source, args).fetchone()[0]
+                values = connection.execute("SELECT *" + source + " LIMIT ? OFFSET ?", [*args,limit,offset]).fetchall()
+                rows = [dict(zip(dataset.normalized_column_names,row)) for row in values]
+        else:
+            rows = read_preview(dataset, storage_root, offset, limit)
     except DatasetNotFoundError as error:
         raise HTTPException(status_code=404, detail="Dataset storage was not found.") from error
     data = [{key: json_value(value) for key, value in row.items()} for row in rows]
@@ -161,7 +179,7 @@ def preview_dataset(
         offset=offset,
         limit=limit,
         returned_rows=len(data),
-        total_rows=dataset.row_count or 0,
+        total_rows=total,
         data=data,
     )
 

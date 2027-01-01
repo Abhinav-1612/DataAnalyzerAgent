@@ -34,7 +34,15 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
     rows = result["rows"]
     insights = []
     limitations = []
-    if plan.cohort_values:
+    if plan.operation == "points":
+        answer = f"Showing {len(rows)} of {result['usable']} usable observations for {', '.join(plan.correlation_columns)}."
+        definition = "Complete finite observations sampled systematically in dataset order."
+        limitations.append(f"{result['matched_rows'] - result['usable']} records excluded for missing or invalid channel values.")
+        if plan.visualization == "bubble":
+            definition += " Marker area represents the third measure. Negative sizes are excluded."
+        if plan.visualization == "map":
+            definition += " Coordinates outside valid latitude and longitude ranges are excluded."
+    elif plan.cohort_values:
         limitation = (
             "This dataset can describe the selected groups. Determining eligibility, individual need, or what action "
             "to take requires decision criteria and evidence relevant to that decision."
@@ -80,7 +88,7 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
         definition = "Pearson correlation on rows with finite values for both measures."
         limitations.append("Correlation does not establish causation.")
         if result.get("points") and len(result["points"]) < row["paired_rows"]:
-            limitations.append("The scatter chart shows only the returned subset of paired rows.")
+            limitations.append(f"The scatter chart shows {len(result['points'])} of {row['paired_rows']} finite pairs, sampled systematically in dataset order. The coefficient uses all finite pairs.")
         if plan.significance:
             if row["p_value"] is None:
                 limitations.append("A significance test requires at least three paired observations and variation in both measures.")
