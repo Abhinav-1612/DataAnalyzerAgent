@@ -56,7 +56,7 @@ def _groups(plan: AnalyticalPlan, columns: dict) -> None:
     if plan.operation in {"distribution", "welch_test"}:
         if len(plan.group_by) > 1 or (plan.operation == "welch_test" and not plan.group_by):
             raise NeedsClarification("Choose one grouping dimension for a distribution comparison or Welch test.")
-    elif plan.operation not in AGGREGATES and plan.group_by:
+    elif plan.operation not in AGGREGATES | {"weighted_mean", "ratio_of_totals"} and plan.group_by:
         raise NeedsClarification("This operation summarizes the selected columns across the filtered rows. Choose an aggregation to group it.")
 
 
@@ -68,7 +68,7 @@ def _validate(plan: AnalyticalPlan, columns: dict) -> None:
     _groups(plan, columns)
     if plan.operation not in AGGREGATES and plan.aggregation != "none":
         raise NeedsClarification("That operation does not take a separate aggregation.")
-    if plan.operation != "correlation" and plan.comparison_metric:
+    if plan.operation not in {"correlation","weighted_mean","ratio_of_totals"} and plan.comparison_metric:
         raise NeedsClarification("Choose one measure for this operation.")
     if plan.operation == "points":
         names = plan.correlation_columns
@@ -101,8 +101,8 @@ def _validate(plan: AnalyticalPlan, columns: dict) -> None:
             raise NeedsClarification("Choose a recognized date or year column for the time comparison.")
         if plan.time_column in plan.group_by or len(plan.group_by) > 2:
             raise NeedsClarification("Choose up to two additional grouping dimensions besides time.")
-    if plan.operation in {"correlation", "outliers", "distribution", "welch_test"}:
-        names = [plan.metric, plan.comparison_metric] if plan.operation == "correlation" else [plan.metric]
+    if plan.operation in {"correlation", "weighted_mean", "ratio_of_totals", "outliers", "distribution", "welch_test"}:
+        names = [plan.metric, plan.comparison_metric] if plan.operation in {"correlation","weighted_mean","ratio_of_totals"} else [plan.metric]
         if len(names) != len(set(names)) or any(not name or columns[name].role != "numerical_measure" for name in names):
             raise NeedsClarification("This operation requires distinct numerical measures for its inputs.")
     if plan.operation in AGGREGATES:
@@ -442,6 +442,19 @@ def _run_statistics(prepared: PreparedAnalytics) -> dict:
     args = [value for _, _, value in prepared.predicates]
     with _database(prepared.data) as db:
         matched = db.execute(f"SELECT count(*) FROM dataset WHERE {where}", args).fetchone()[0]
+        if plan.operation in {"weighted_mean","ratio_of_totals"}:
+            groups = [prepared.aliases[n] for n in plan.group_by]
+            a, b = prepared.aliases[plan.metric], prepared.aliases[plan.comparison_metric]
+            weighted = plan.operation == "weighted_mean"
+            valid = f"{a} IS NOT NULL AND {b} IS NOT NULL"
+            if weighted and db.execute(f"SELECT count(*) FROM dataset WHERE ({where}) AND {valid} AND {b}<0",args).fetchone()[0]:
+                raise NeedsClarification("Negative weights occur in the matching records. Specify a filter or a different weight column.")
+            operand = f"CAST({a} AS DOUBLE)*{b}" if weighted else a
+            sums = [f"sum({operand}) FILTER (WHERE {valid})",f"sum({b}) FILTER (WHERE {valid})",f"count(*) FILTER (WHERE {valid})"]
+            sql = f"SELECT {', '.join(groups + sums)} FROM dataset WHERE {where}"
+            if groups:
+                sql += " GROUP BY " + ", ".join(groups)
+            return _ratio_result(plan, db.execute(sql,args).fetchall(), matched)
         if plan.operation == "derive":
             alias = prepared.aliases[plan.metric]
             rows = db.execute(f"SELECT _row + 1, {alias} FROM dataset WHERE {where} ORDER BY _row LIMIT ?", [*args, plan.limit]).fetchall()
@@ -521,6 +534,23 @@ def _run_statistics(prepared: PreparedAnalytics) -> dict:
         return _basic_result(rows, matched, observations=size, outlier_count=total, lower_bound=lower, upper_bound=upper)
 
 
+def _ratio_result(plan, records, matched):
+    rows = []
+    for record in records:
+        *groups, numerator, denominator, observations = record
+        value = numerator / denominator if observations and denominator else None
+        if any(n is not None and not isfinite(n) for n in (numerator, denominator, value)):
+            raise NeedsClarification("The requested metric exceeds the supported numeric range.")
+        rows.append(dict(groups=[json_value(g) for g in groups], numerator=json_value(numerator),
+                         denominator=json_value(denominator), observations=observations, value=json_value(value)))
+    rows.sort(key=lambda r: tuple((g is None,str(g)) for g in r["groups"]),
+              reverse=plan.sort.field == "group" and plan.sort.direction == "desc")
+    if plan.sort.field == "result" and plan.sort.direction != "none":
+        sign = -1 if plan.sort.direction == "desc" else 1
+        rows.sort(key=lambda r: (r["value"] is None, sign * (r["value"] or 0)))
+    return _basic_result(rows[:plan.limit],matched,group_by=plan.group_by)
+
+
 def execute(prepared: PreparedAnalytics) -> dict:
     return execute_aggregation(prepared.aggregate) if prepared.aggregate is not None else _run_statistics(prepared)
 
@@ -531,6 +561,17 @@ def _independent(prepared: PreparedAnalytics) -> dict:
         counts = {name: max(0, count) for name, count in prepared.quality.items()}
         return _basic_result(_rank_missing(counts, prepared.quality_rows, plan), prepared.quality_rows)
     frame = _pandas_filtered(prepared)
+    if plan.operation in {"weighted_mean","ratio_of_totals"}:
+        names = [prepared.aliases[n] for n in plan.group_by]
+        partitions = frame.groupby(names,dropna=False,observed=True) if names else [((),frame)]
+        records = []
+        for key, part in partitions:
+            pairs = part[[prepared.aliases[plan.metric],prepared.aliases[plan.comparison_metric]]].dropna().astype(float)
+            a,b = pairs.iloc[:,0],pairs.iloc[:,1]
+            total = (a*b if plan.operation == "weighted_mean" else a).sum() if len(pairs) else None
+            labels = key if isinstance(key,tuple) else (key,)
+            records.append((*labels,total,b.sum() if len(pairs) else None,len(pairs)))
+        return _ratio_result(plan, records, len(frame))
     if plan.operation == "points":
         names = plan.correlation_columns
         pts = frame[[prepared.aliases[n] for n in names]].apply(pd.to_numeric,errors="coerce").replace([np.inf,-np.inf],np.nan).dropna()

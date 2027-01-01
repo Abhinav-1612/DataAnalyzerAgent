@@ -230,6 +230,21 @@ def test_calculated_columns_across_datasets(client):
     assert invalid["status"] == "needs_clarification"
 
 
+def test_paired_aggregate_chat(client):
+    url = upload(client, b"Region,Price,Units\nEast,10,2\nEast,40,6\nWest,100,0\nEast,,50\nWest,50,0\n")
+    result = ask(client,url,"Weighted average of Price weighted by Units by Region")
+    assert result["status"] == "completed", result
+    assert result["validation"]["passed"]
+    by_group = {r["groups"][0]: r for r in result["results"]}
+    assert by_group["East"]["value"] == 32.5
+    assert by_group["East"]["denominator"] == 8
+    assert by_group["West"]["value"] is None
+    result = ask(client,url,"Ratio of totals of Price to Units where Region equals East")
+    assert result["validation"]["passed"], result
+    assert result["results"][0]["value"] == 6.25
+    assert ask(client,url,"What is the weighted average Price?")["status"] == "needs_clarification"
+
+
 def test_ai_can_plan_a_compound_business_question(client):
     calls = []
     def reply(request):
@@ -250,6 +265,29 @@ def test_ai_can_plan_a_compound_business_question(client):
     assert calls == ["test/model"]
     assert answer["results"][0]["groups"] == ["B"]
     assert answer["results"][0]["value"] == 80
+    assert answer["validation"]["passed"]
+
+
+@pytest.mark.parametrize("reversed_operands", [False, True])
+def test_ranked_weighted_question_uses_one_compact_planning_call(client, reversed_operands):
+    calls = []
+    def reply(request):
+        payload = json.loads(request.content)
+        calls.append(payload["response_format"]["json_schema"]["schema"])
+        metric, weight = ("Units","Price") if reversed_operands else ("Price","Units")
+        return completion(payload["model"], dict(operation="weighted_mean", metric=metric, comparison_metric=weight,
+                          group_by=["Region"], filters=[], order="desc", limit=1, clarification=""))
+    tasks = AITasks(GroqProvider(Settings(_env_file=None, groq_api_key="mock", groq_model="test/model"),
+                                 transport=httpx.MockTransport(reply)))
+    app.dependency_overrides[get_ai_tasks] = lambda: tasks
+    url = upload(client,b"Region,Price,Units\nEast,10,1\nEast,20,4\nWest,30,2\nWest,60,4\n")
+    answer = ask(client,url,"Which Region has the highest weighted average Price using Units as weights?",use_ai=True)
+    assert len(calls) == 1 and "calculations" not in calls[0]["properties"]
+    if reversed_operands:
+        assert answer["status"] == "needs_clarification"
+        return
+    assert answer["status"] == "completed", answer
+    assert answer["results"][0]["groups"] == ["West"] and answer["results"][0]["value"] == 50
     assert answer["validation"]["passed"]
 
 

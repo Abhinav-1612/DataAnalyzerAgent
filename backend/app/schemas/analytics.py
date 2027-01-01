@@ -10,7 +10,7 @@ from app.schemas.ai import PlanFilter
 from app.schemas.visualization import AnalyticsValidation, ChartPreference, PlotlyFigure
 
 Operation = Literal["derive", "aggregate", "group_aggregate", "correlation", "distribution", "time_series",
-                    "period_comparison", "missingness", "outliers", "correlation_matrix", "points", "welch_test", "clarify"]
+                    "period_comparison", "weighted_mean", "ratio_of_totals", "missingness", "outliers", "correlation_matrix", "points", "welch_test", "clarify"]
 Aggregation = Literal["none", "mean", "median", "sum", "min", "max", "count", "count_rows",
                       "count_distinct", "percentage"]
 
@@ -99,6 +99,20 @@ GroqAnalyticalPlan = create_model(
     "GroqAnalyticalPlan", __base__=AnalyticalPlan,
     **{name: (field.annotation, ...) for name, field in AnalyticalPlan.model_fields.items()},
 )
+
+
+class GroqRatioPlan(StrictResult):
+    operation: Literal["weighted_mean", "ratio_of_totals", "clarify"]
+    metric: str
+    comparison_metric: str
+    group_by: list[str]
+    filters: list[PlanFilter]
+    order: Literal["asc", "desc", "none"]
+    limit: int
+    clarification: str
+
+    def analytical_plan(self):
+        return AnalyticalPlan(**self.model_dump(exclude={"order"}), sort=AnalyticsSort(field="result", direction=self.order))
 
 
 class GroqCalculationPlan(StrictResult):

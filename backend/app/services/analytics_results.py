@@ -34,7 +34,17 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
     rows = result["rows"]
     insights = []
     limitations = []
-    if plan.operation == "points":
+    if plan.operation in {"weighted_mean","ratio_of_totals"}:
+        a,b = plan.metric,plan.comparison_metric
+        weighted = plan.operation == "weighted_mean"
+        title = f"Weighted mean of {a}" if weighted else f"Ratio of total {a} to total {b}"
+        definition = (f"Sum of {a} × {b}" if weighted else f"Sum of {a}") + f" divided by sum of {b}, using only records with both values present and finite."
+        details = [f"{_label(r['groups']) + ': ' if r['groups'] else ''}{_format(r['value'])}" for r in rows[:4]]
+        answer = title + (": " + ", ".join(details) + "." if details else ": no matching records.")
+        limitations.append("A zero denominator or no eligible pairs yields an undefined result.")
+        if plan.group_by:
+            limitations.append(f"Showing up to {plan.limit} groups.")
+    elif plan.operation == "points":
         answer = f"Showing {len(rows)} of {result['usable']} usable observations for {', '.join(plan.correlation_columns)}."
         definition = "Complete finite observations sampled systematically in dataset order."
         limitations.append(f"{result['matched_rows'] - result['usable']} records excluded for missing or invalid channel values.")

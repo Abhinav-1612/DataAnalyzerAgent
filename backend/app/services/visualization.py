@@ -159,6 +159,9 @@ def _aggregate(plan, result, preference):
     scale = 100 if plan.aggregation == "percentage" else 1
     suffix = "%" if scale == 100 else ""
     title = plan.aggregation.replace("_", " ").capitalize() + (f" of {label(plan.metric)}" if plan.metric else "")
+    if plan.operation in {"weighted_mean","ratio_of_totals"}:
+        title = (f"Weighted mean of {label(plan.metric)} by {label(plan.comparison_metric)}" if plan.operation == "weighted_mean"
+                 else f"Total {label(plan.metric)} / total {label(plan.comparison_metric)}")
     if not groups:
         if preference in {"bar", "horizontal_bar"}:
             return _bar([title], [numeric[0]["value"] * scale], [numeric[0]["observations"]],
