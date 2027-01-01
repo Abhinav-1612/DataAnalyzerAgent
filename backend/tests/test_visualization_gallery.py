@@ -19,6 +19,7 @@ def test_gallery_across_uploads(client,columns,records):
     listing = client.get(url).json()
     assert listing["version"] == 1
     cards = listing["candidates"]
+    assert not any(card["plan"].get("visualization") in {"pairwise", "box"} for card in cards)
     if records == "A,1":
         assert not cards
         return
@@ -41,6 +42,7 @@ def test_verified_gallery_customization_and_bookmarks(client):
     assert result.status_code == 200, result.text
     snapshot = result.json()
     assert {r["groups"][0]: r["value"] for r in snapshot["rows"]} == {"East": 30, "West": 40}
+    assert "median Revenue ranges from 30 in East to 40 in West" in snapshot["explanation"]
     plan = {**candidate["plan"], "aggregation": "sum", "filters": [{"column":"Region","operator":"eq","value":"East"}]}
     edited = client.post(endpoint, json=plan).json()
     assert edited["key"] != snapshot["key"]

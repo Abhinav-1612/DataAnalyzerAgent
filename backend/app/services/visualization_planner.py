@@ -25,7 +25,8 @@ def candidates(profile, column_profiles=()):
                          plan=plan.model_dump(mode="json", exclude_defaults=True)))
 
     for metric in measures[:3]:
-        add("Distributions", f"Distribution of {metric}", 74, [metric], operation="distribution", metric=metric)
+        bins = min(10, columns[metric].unique_count, max(2, round(columns[metric].nonmissing_count ** 0.5)))
+        add("Distributions", f"Distribution of {metric}", 74, [metric], operation="distribution", metric=metric, bins=bins)
         unusual = statistics.get(metric, {}).get("potential_outliers") or {}
         if unusual.get("count", 0):
             add("Data quality", f"Potential outliers in {metric}", 83, [metric], operation="outliers",metric=metric,limit=50)
@@ -36,17 +37,14 @@ def candidates(profile, column_profiles=()):
             add("Comparisons", f"Median {metric} by {group}", 83, [group, metric], operation="group_aggregate",
                 metric=metric, group_by=[group], aggregation="median", sort={"field": "result", "direction": "desc"},
                 visualization="horizontal_bar")
-            if columns[group].unique_count <= 6 and columns[group].nonmissing_count >= 4 * columns[group].unique_count:
-                add("Distributions", f"{metric} spread by {group}", 78, [group, metric],
-                    operation="distribution", metric=metric, group_by=[group], visualization="box")
     for group in groups:
-        add("Overview", f"Record count by {group}", 68, [group], operation="group_aggregate",
+        add("Overview", f"Record count by {group}", 88, [group], operation="group_aggregate",
             group_by=[group], aggregation="count_rows", sort={"field": "result", "direction": "desc"},
             visualization="horizontal_bar")
     if len(groups) >= 2:
         a, b = groups[:2]
-        if columns[a].unique_count * columns[b].unique_count <= 70 and columns[b].unique_count <= 8:
-            add("Comparisons", f"{b} composition within {a}", 87, [a,b], operation="group_aggregate",
+        if columns[a].unique_count <= 8 and columns[b].unique_count <= 4:
+            add("Comparisons", f"Share of each {b} within {a}", 76, [a,b], operation="group_aggregate",
                 group_by=[a,b], aggregation="count_rows", limit=100, visualization="percent_stacked_bar")
     if dates and groups and measures and columns[groups[0]].unique_count <= 5:
         add("Time series", f"Mean {measures[0]} by {grain} and {groups[0]}", 86, [dates[0],groups[0],measures[0]],
@@ -61,11 +59,9 @@ def candidates(profile, column_profiles=()):
             a, b = rel.columns
             add("Relationships", f"{a} versus {b}", 68 + 15 * abs(rel.coefficient), [a, b],
                 operation="correlation", metric=a, comparison_metric=b)
-    if len(measures) >= 3:
-        add("Relationships", "Correlations between measures", 82, measures, operation="correlation_matrix",
+    if 3 <= len(measures) <= 6 and profile.row_count >= 10 and profile.relationships:
+        add("Relationships", "Correlations between measures", 65, measures, operation="correlation_matrix",
             correlation_columns=measures)
-        add("Relationships", "Pairwise measure relationships", 69, measures[:4], operation="points",
-            correlation_columns=measures[:4], visualization="pairwise")
     coordinates = {n.casefold():n for n in columns}
     lat = next((coordinates[n] for n in ("latitude","lat") if n in coordinates), None)
     lon = next((coordinates[n] for n in ("longitude","lon","lng") if n in coordinates), None)

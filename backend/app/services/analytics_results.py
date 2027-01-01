@@ -16,6 +16,29 @@ def _label(groups: list) -> str:
     return " | ".join("(missing)" if value is None else str(value) for value in groups)
 
 
+def _comparison(plan, rows, total):
+    """Compare displayed groups only. A ranking may omit the rest of the dataset."""
+    metric = plan.metric.replace("_", " ")
+    measure = {"count_rows": "Record count", "count": f"Non-missing {metric} count",
+               "count_distinct": f"Distinct {metric} count", "percentage": f"Share where {metric} is {plan.positive_value or 'true'}",
+               "mean": f"Average {metric}", "min": f"Minimum {metric}", "max": f"Maximum {metric}"}.get(
+                   plan.aggregation, f"{plan.aggregation.capitalize()} {metric}")
+
+    def value(row):
+        if plan.aggregation == "count_rows" and total:
+            return f"{_format(row['value'])} ({100 * row['value'] / total:.1f}% of matching records)"
+        return _format(row["value"]) + ("%" if plan.aggregation == "percentage" else "")
+
+    high = max(rows, key=lambda row: row["value"])
+    low = min(rows, key=lambda row: row["value"])
+    if len(rows) == 1:
+        return f"{measure} for {_label(high['groups'])} is {value(high)}."
+    if high["value"] == low["value"]:
+        return f"{measure} is the same across all {len(rows)} groups shown at {value(high)} each."
+    return (f"Among the groups shown, {measure[0].lower() + measure[1:]} ranges from {value(low)} "
+            f"in {_label(low['groups'])} to {value(high)} in {_label(high['groups'])}.")
+
+
 def cohort_breakdown(result: dict) -> list[dict]:
     counts = {tuple(row["groups"]): row["value"] for row in result["rows"]}
     totals = Counter()
@@ -133,9 +156,9 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
     elif plan.operation == "distribution":
         peak = max(rows, key=lambda row: row["count"]) if rows and not plan.group_by else None
         answer = (
-            f"The distribution of {plan.metric} uses {result['observations']} values. "
-            f"The busiest bin spans {_format(peak['lower'])} to {_format(peak['upper'])} and contains {peak['count']} values."
-            if peak else f"No finite {plan.metric} values remain after filtering."
+            f"One of the most common ranges for {plan.metric} is {_format(peak['lower'])} to {_format(peak['upper'])}. "
+            f"It contains {peak['count']} of {result['observations']} values ({100 * peak['count'] / result['observations']:.1f}%)."
+            if peak and result["observations"] else f"No finite {plan.metric} values remain after filtering."
         )
         definition = "Equal-width bins over the observed range. Bins include the lower edge, and the final bin also includes the upper edge."
         if plan.group_by and rows:
@@ -143,6 +166,10 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
             assumptions = [*assumptions, "All groups use the same histogram bin edges."]
         if plan.visualization == "box":
             definition = "Boxes show the 25th, 50th and 75th percentiles. Whiskers span the observed minimum and maximum."
+            if not plan.group_by and result.get("box"):
+                box = result["box"]
+                answer = (f"The median {plan.metric} is {_format(box['median'])}. "
+                          f"The middle 50% of values fall between {_format(box['q1'])} and {_format(box['q3'])}.")
     elif plan.operation == "outliers":
         answer = f"Found {result['outlier_count']} potential outliers in {plan.metric} among {result['observations']} finite values."
         definition = (
@@ -183,7 +210,11 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
             first = usable[0]
             suffix = "%" if plan.aggregation == "percentage" else ""
             name = _label(first["groups"])
-            if plan.sort.field == "result" and plan.sort.direction != "none":
+            if plan.operation == "group_aggregate" and all(isinstance(r["value"], (int, float)) for r in usable):
+                answer = _comparison(plan, usable, result["matched_rows"])
+                if plan.aggregation == "count_rows":
+                    definition += " Each share uses all matching rows as the denominator."
+            elif plan.sort.field == "result" and plan.sort.direction != "none":
                 rank = "highest" if plan.sort.direction == "desc" else "lowest"
                 answer = f"{name} has the {rank} returned result at {_format(first['value'])}{suffix}."
             else:
@@ -205,6 +236,10 @@ def summarize(plan: AnalyticalPlan, result: dict, chart_data: list[dict], assump
                 change = end["value"] - start["value"]
                 if isfinite(change):
                     unit = " percentage points" if plan.aggregation == "percentage" else ""
+                    movement = "rose" if change > 0 else "fell" if change < 0 else "was unchanged"
+                    answer = (f"Between the first and last periods shown, the value {movement} "
+                              f"from {_format(start['value'])}{suffix} in {start['groups'][0]} "
+                              f"to {_format(end['value'])}{suffix} in {end['groups'][0]}.")
                     insights.append(f"Net change from {start['groups'][0]} to {end['groups'][0]}: {_format(change)}{unit}.")
                     limitations.append("The trend describes the earliest and latest returned periods.")
     if plan.calculations:

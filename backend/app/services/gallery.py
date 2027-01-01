@@ -67,7 +67,7 @@ def render(path, profile, plan, cache):
 
 def _render(path, profile, plan, cache):
     cache.mkdir(exist_ok=True)
-    signature = ("gallery-2:" + json.dumps(plan.model_dump(mode="json"), sort_keys=True)).encode()
+    signature = ("gallery-3:" + json.dumps(plan.model_dump(mode="json"), sort_keys=True)).encode()
     key = hashlib.sha256(signature).hexdigest()
     target = cache / f"v{profile.dataset_version}" / f"{key}.json"
     if target.exists():
@@ -82,7 +82,13 @@ def _render(path, profile, plan, cache):
     summary = summarize(plan, result, figure["data"], prepared.assumptions)
     if figure["kind"] == "percent_stacked_bar":
         summary["metric_definition"] = "Each segment is its share of the complete total within its displayed group."
-        summary["answer"] = f"Compared the composition of {plan.group_by[1]} within each {plan.group_by[0]} group."
+        # The displayed percentages use a different denominator in each group.
+        segments = [(value, trace["name"], category) for trace in figure["data"]
+                    for category, value in zip(trace["x"], trace["y"]) if value is not None]
+        if segments:
+            share, segment, category = max(segments, key=lambda item: item[0])
+            summary["answer"] = (f"In {category}, {segment} accounts for {share:.1f}% of the group total. "
+                                 "Each bar represents 100% of one group.")
     if plan.operation == "distribution":
         summary["limitations"].append(f"{result['observations']} finite observations out of {result['matched_rows']} matching records.")
     if plan.operation == "time_series":

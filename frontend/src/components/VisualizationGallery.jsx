@@ -96,8 +96,9 @@ function Card({ item, id, version, fields, refresh, copy }) {
     try { await saveView(id, version, { ...bookmark,key:result.key }); refresh(); setNotice('Saved to this dataset.') }
     catch (error) { setNotice(errorMessage(error)) }
   }
-  return <Panel title={shownTitle} description={[item.section,result?.figure.kind, 'Version ' + version].filter(Boolean).join(' · ')}>
-    <ResourceState resource={resource}>{() => <>{plot}<p>{result.explanation}</p>
+  const takeaway = result && <p className="chart-takeaway">{result.explanation}</p>
+  return <Panel title={shownTitle} description={[item.section,result?.figure.kind.replaceAll('_', ' '), 'Version ' + version].filter(Boolean).join(' · ')}>
+    <ResourceState resource={resource}>{() => <>{takeaway}{plot}
       <details><summary>Calculation and coverage</summary><p>{result.definition}</p><p>{result.matched_rows} matching records</p>
         {result.notes.map((note,i) => <p key={i}>{note}</p>)}</details>
       <div className="button-row"><button className="text-link" onClick={() => setMode('expand')}>Expand</button>
@@ -109,7 +110,7 @@ function Card({ item, id, version, fields, refresh, copy }) {
       <button className="text-link" onClick={() => {setPlan(item.plan);setTitle(item.title);setX('');setY('');setLegend(undefined)}}>Restore default</button></div>}
     {notice && <p role="status">{notice}</p>}
     {mode && <Dialog title={mode === 'edit' ? 'Customize chart' : title} close={() => setMode('')}>
-      {mode === 'expand' ? plot : <><div className="button-row">{[['Title',title,setTitle],['X-axis label',x,setX],['Y-axis label',y,setY]].map(([name,value,setter]) =>
+      {mode === 'expand' ? <>{takeaway}{plot}</> : <><div className="button-row">{[['Title',title,setTitle],['X-axis label',x,setX],['Y-axis label',y,setY]].map(([name,value,setter]) =>
         <label key={name} className="field">{name}<input maxLength={160} value={value} onChange={e => setter(e.target.value)} /></label>)}
         <label><input type="checkbox" checked={layout.showlegend ?? false} onChange={e => setLegend(e.target.checked)} /> Show legend</label></div>
         <Editor initial={plan} fields={fields} apply={next => {if (title === item.title && JSON.stringify(next) !== JSON.stringify(plan)) setTitle('');setPlan(next);setMode('')}} /></>}</Dialog>}

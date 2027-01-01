@@ -371,6 +371,9 @@ progress { width: 100%; height: 7px; accent-color: var(--accent); }
 .metric-definition p { margin-top: 3px; }
 .chart-frame { min-width: 0; height: clamp(300px, 38vw, 420px); overflow: hidden; border: 1px solid var(--line); border-radius: 9px; }
 .chart-frame > .skeleton-stack { padding: 14px; }
+.chart-takeaway { padding: 11px 14px; border-left: 3px solid var(--accent); background: var(--inset); border-radius: 6px; color: var(--ink); line-height: 1.55; margin-bottom: 12px; }
+.chart-guide { font-size: 13px; line-height: 1.55; color: var(--muted); margin: 8px 0; }
+.chart-guide strong { color: var(--secondary); margin-right: 5px; }
 .profile-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1000px) { .profile-chart-grid { grid-template-columns: minmax(0, 1fr); } }
 .profile-chart { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }

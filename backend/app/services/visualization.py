@@ -39,7 +39,9 @@ def _number(value) -> bool:
 
 
 def _bar(labels, values, counts, title, x, y, preference, suffix="") -> Encoding:
-    if preference == "horizontal_bar" or (preference == "auto" and len(labels) > 10):
+    if preference == "horizontal_bar" or (preference == "auto" and (
+        len(labels) > 7 or any(len(str(name)) > 14 for name in labels)
+    )):
         return Encoding("horizontal_bar", [{"type": "bar", "orientation": "h", "x": values, "y": labels, "customdata": counts}],
                         title, y, x, suffix)
     return Encoding("bar", [{"type": "bar", "x": labels, "y": values, "customdata": counts}], title, x, y, suffix)
@@ -102,7 +104,7 @@ def _distribution(plan, result, preference):
         horizontal = [{**trace, "x": trace["y"], "y": trace["x"], "orientation": "h"} for trace in traces]
         return Encoding("horizontal_bar", horizontal, f"Distribution of {metric}", "Count", f"{metric} bin")
     kind = "bar" if preference == "bar" else "histogram"
-    return Encoding(kind, traces, f"Distribution of {metric}", f"{metric} bin", "Count")
+    return Encoding(kind, traces, f"Distribution of {metric}", f"{metric} range", "Number of records")
 
 
 def _correlation(plan, result, preference):
@@ -158,7 +160,12 @@ def _aggregate(plan, result, preference):
                         f"{label(groups[1])} by {label(groups[0])}", *(axes[::-1] if horizontal else axes), "%", stacked=True)
     scale = 100 if plan.aggregation == "percentage" else 1
     suffix = "%" if scale == 100 else ""
-    title = plan.aggregation.replace("_", " ").capitalize() + (f" of {label(plan.metric)}" if plan.metric else "")
+    statistic = {"count_rows": "Number of records", "count_distinct": "Distinct values",
+                 "mean": "Average", "min": "Minimum", "max": "Maximum"}.get(
+                     plan.aggregation, plan.aggregation.capitalize())
+    title = statistic + (f" of {label(plan.metric)}" if plan.metric else "")
+    if plan.aggregation == "percentage":
+        title = f"Share where {label(plan.metric)} is {label(plan.positive_value or 'true')}"
     if plan.operation in {"weighted_mean","ratio_of_totals"}:
         title = (f"Weighted mean of {label(plan.metric)} by {label(plan.comparison_metric)}" if plan.operation == "weighted_mean"
                  else f"Total {label(plan.metric)} / total {label(plan.comparison_metric)}")
