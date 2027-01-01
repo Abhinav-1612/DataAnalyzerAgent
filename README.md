@@ -76,7 +76,9 @@ Set `GROQ_API_KEY` in `backend/.env` to enable optional AI-assisted planning or 
 
 Other questions include “Is rainfall correlated with crop yield?”, “Which columns have the highest missing-value percentage?”, and “What is the yearly drought rate trend?”
 
-Interactive charts appear below the answer in the chat. **Automatic** chooses a chart based on the result. The **Chart** menu applies to the next question, and a chart named in the question takes priority. Try “Draw a pie chart of countries” or “Show average rainfall by country as a bar graph.” When a requested chart does not fit the data, the answer explains the alternative.
+Ask Your Data chooses a chart from the result automatically. You can also ask for a specific chart in the message. Try “What is this data about?”, “Explain the rainfall column”, “What about its median?” and “By country?” in one conversation. A single number stays compact. “Graph it” can show the distribution behind a single measure, or redraw a comparison. “Draw a pie chart of countries” requests a specific format.
+
+Follow-ups use the current dataset version and recent conversation checkpoints. Try “Average rainfall by country where rainfall >= 40”, then “What about median?”, “By region?” and “Make a graph on it”. A new conversation starts fresh. Explicit requests for a previous analysis can reuse the latest completed analysis on the same dataset version. Ambiguous calculations and unsupported operations can still require clarification.
 
 ## API and testing
 

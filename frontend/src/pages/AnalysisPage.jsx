@@ -56,7 +56,6 @@ export default function AnalysisPage() {
 function Conversation({ id, conversation, prompt, saveConversation }) {
   const { settings } = useWorkspace()
   const [draft, setDraft] = useState(null)
-  const [chart, setChart] = useState('auto')
   const question = draft?.prompt === prompt ? draft.text : prompt
   const setQuestion = (text) => setDraft({ prompt, text })
   const [localTurns, setLocalTurns] = useState([])
@@ -145,10 +144,9 @@ function Conversation({ id, conversation, prompt, saveConversation }) {
         ? await resumeAnalysis(id, lastExecution.current, signal)
         : await startAnalysis(id, {
           question: turn.question, conversation_id: selectedConversation, use_ai: settings.useAI,
-          visualization: chart === 'auto' ? null : chart, background: true,
+          background: true,
         }, signal)
       lastExecution.current = result.execution_id
-      if (!existing) setChart('auto')
       turn = { ...turn, conversation: result.conversation_id }
       updateTurn(turn.key, { ...turn, result })
       if (result.conversation_id && result.conversation_id !== conversation) {
@@ -176,7 +174,7 @@ function Conversation({ id, conversation, prompt, saveConversation }) {
       {saved.error && <ErrorState error={saved.error} retry={saved.reload} />}
       {networkError && <ErrorState error={networkError} />}
       {!busy && resumable && <button className="button secondary small chat-resume" type="button" onClick={() => run(null, resumable)}>Check saved run</button>}
-      <ChatInput question={question} setQuestion={setQuestion} chart={chart} setChart={setChart}
+      <ChatInput question={question} setQuestion={setQuestion}
         submit={run} disabled={busy || Boolean(resumable)} />
     </ChatWindow>
     <AgentActivityPanel trace={trace} error={traceState.error} />

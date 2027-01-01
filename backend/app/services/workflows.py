@@ -66,13 +66,13 @@ def _config(workflow_id: str) -> dict:
     return {"configurable": {"thread_id": workflow_id}, "recursion_limit": 24}
 
 
-def _history(graph, db: Session, run: WorkflowRun, version: int, *, find_dataset_analysis=False) -> tuple[list[dict[str, str]], dict]:
+def _history(graph, db: Session, run: WorkflowRun, version: int, *, chart_request="") -> tuple[list[dict[str, str]], dict]:
     if run.conversation_id is None:
         return [], {}
     previous = db.scalars(
         select(WorkflowRun).where(
             WorkflowRun.conversation_id == run.conversation_id, WorkflowRun.id != run.id,
-        ).order_by(WorkflowRun.created_at.desc()).limit(6)
+        ).order_by(WorkflowRun.created_at.desc()).limit(12)
     )
     turns = []
     recent_analytics = {}
@@ -84,6 +84,13 @@ def _history(graph, db: Session, run: WorkflowRun, version: int, *, find_dataset
             continue
         advanced = state.get("analytical_plan")
         plan = advanced or state.get("analysis_plan", {})
+        draft = state.get("analytics_draft") or {}
+        if not plan and draft.get("result_kind"):
+            if chart_request and not recent_analytics:
+                recent_analytics = {"overview": True}
+            turns.append([{"role": "user", "content": state["user_question"][:1000]},
+                          {"role": "assistant", "content": draft["answer"][:500]}])
+            continue
         if not plan:
             continue
         if advanced and not recent_analytics and state.get("terminal_status") == "completed":
@@ -93,13 +100,18 @@ def _history(graph, db: Session, run: WorkflowRun, version: int, *, find_dataset
             assistant = plan.get("clarification", "")
         else:
             columns = ", ".join(plan.get("group_by", []))
-            assistant = f"Previous aggregation: {plan.get('aggregation')}. Measure: {plan.get('measure') or 'rows'}. Groups: {columns or 'none'}."
+            metric = plan.get("metric") or plan.get("measure") or "rows"
+            assistant = (f"Operation: {plan.get('operation')}. Previous aggregation: {plan.get('aggregation')}. "
+                         f"Measure: {metric}. Groups: {columns or 'none'}. "
+                         f"Comparison: {plan.get('comparison_metric', '')}. "
+                         f"Filters: {plan.get('filters', [])}. Limit: {plan.get('limit')}.")
         if assistant:
             turns.append([{"role": "user", "content": state["user_question"][:1000]},
                           {"role": "assistant", "content": assistant[:1000]}])
-        if len(turns) == 2:
+        if len(turns) >= 4 and recent_analytics:
             break
-    if find_dataset_analysis and not recent_analytics:
+    # Only a request for a prior analysis can look outside this conversation.
+    if not recent_analytics and any(word in chart_request.casefold() for word in ("prior", "previous", "last", "analysis")):
         dataset_runs = db.scalars(select(WorkflowRun).where(
             WorkflowRun.dataset_pk == run.dataset_pk, WorkflowRun.task == "analytics",
             WorkflowRun.id != run.id, WorkflowRun.conversation_id != run.conversation_id,
@@ -113,7 +125,7 @@ def _history(graph, db: Session, run: WorkflowRun, version: int, *, find_dataset
                     "question": state.get("user_question", ""), "from_dataset_history": True,
                 }
                 break
-    return [message for pair in reversed(turns) for message in pair], recent_analytics
+    return [message for pair in reversed(turns[:4]) for message in pair], recent_analytics
 
 
 def _snapshot(graph, run: WorkflowRun, dataset: Dataset) -> WorkflowSnapshot:
@@ -185,7 +197,7 @@ def _invoke_initial(graph, dataset: Dataset, db: Session, root: Path, ai: AITask
                     request: WorkflowRequest, run: WorkflowRun) -> WorkflowSnapshot:
     history, previous = _history(
         graph, db, run, dataset.current_version,
-        find_dataset_analysis=request.task == "analytics" and asks_to_chart_result(request.question or ""),
+        chart_request=request.question if request.task == "analytics" and asks_to_chart_result(request.question or "") else "",
     )
     state: WorkflowState = {
         "workflow_id": run.id, "task": request.task, "dataset_id": dataset.dataset_id,

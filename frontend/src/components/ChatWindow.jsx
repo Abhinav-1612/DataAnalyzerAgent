@@ -3,14 +3,7 @@ import { ArrowUp, ArrowUpRight, Bot, MessageSquareText } from 'lucide-react'
 import AnalysisResult from './AnalysisResult'
 import { EmptyState, ErrorState, LoadingSkeleton } from './UI'
 
-const chartOptions = [
-  ['auto', 'Automatic'], ['bar', 'Bar chart'], ['horizontal_bar', 'Horizontal bar chart'],
-  ['line', 'Line chart'], ['area', 'Area chart'], ['pie', 'Pie chart'], ['donut', 'Donut chart'],
-  ['scatter', 'Scatter plot'], ['histogram', 'Histogram'], ['box', 'Box plot'],
-  ['heatmap', 'Heatmap'], ['correlation_heatmap', 'Correlation heatmap'], ['table', 'Table only'],
-]
-
-export function ChatInput({ question, setQuestion, chart, setChart, submit, disabled }) {
+export function ChatInput({ question, setQuestion, submit, disabled }) {
   const form = useRef(null)
   return <form className="chat-form" ref={form} onSubmit={(event) => { event.preventDefault(); if (question.trim()) submit(question) }}>
     <div className="chat-input">
@@ -22,14 +15,6 @@ export function ChatInput({ question, setQuestion, chart, setChart, submit, disa
           }
         }} />
       <button type="submit" className="button primary send-button" aria-label="Send question" disabled={disabled || !question.trim()}><ArrowUp size={20} /></button>
-    </div>
-    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-      <label className="field-label inline-field"><span>Chart</span>
-        <select value={chart} onChange={(event) => setChart(event.target.value)} disabled={disabled}>
-          {chartOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-      </label>
-      <small>A chart named in your question takes priority.</small>
     </div>
   </form>
 }

@@ -253,6 +253,8 @@ def requested_chart(question: str) -> str:
 
 def asks_to_chart_result(question: str) -> bool:
     text = normalized(question)
+    if re.fullmatch(r"(?:(?:now|please|can you|could you) )*(?:graph|chart|plot|visuali[sz]e|draw|show) (?:it|this|that|them|those|these|the results?)(?: as (?:a )?(?:bar|line|pie|box|area|scatter|donut) (?:plot|chart|graph))?", text):
+        return True
     text = re.sub(
         r"(?<=for )([a-z]+)(?= analysis$)",
         lambda match: "prior" if SequenceMatcher(None, match[1], "prior").ratio() >= 0.72 else match[1],
@@ -263,7 +265,7 @@ def asks_to_chart_result(question: str) -> bool:
         r"(?:an? |the )?(?:chart|graph|plot|"
         r"(?:horizontal bar|bar|pie|donut|doughnut|line|area|scatter|box|histogram|heatmap|correlation heatmap)"
         r"(?: chart| graph| plot)?)"
-        r"(?: (?:for|of|from|using|based on) (?:(?:this|that|the|my|same|previous|prior|last|above|current|given|overall|whole|entire) )*(?:analysis|results?|answer|comparison|it))?"
+        r"(?: (?:on|for|of|from|using|based on) (?:(?:this|that|the|my|same|previous|prior|last|above|current|given|overall|whole|entire) )*(?:analysis|results?|answer|comparison|it|this|that))?"
         r"(?: please)?",
         text,
     ))
@@ -625,8 +627,177 @@ def _category_count(question, columns, labels):
     ])
 
 
+def asks_for_overview(question):
+    text = re.sub(r"^(?:(?:please|can you|could you|can u|give me|show me|tell me|a|an|quick|brief) )+", "", normalized(question))
+    return bool(re.fullmatch(
+        r"(?:(?:what(?: s| is| does)?|what can you tell me about|explain|describe|summari[sz]e|about|"
+        r"overview of|summary of|tell me about) )?(?:the |this |my |our |uploaded )?"
+        r"(?:data set|data|dataset|table|file|spreadsheet)(?: is)?(?: about| contain| contains| show| represent| overview| summary)?"
+        r"|overview|summary|what is in (?:this|the|my) (?:dataset|file|data)", text))
+
+
+def describe_measure(name, profiles, profile):
+    column = next(c for c in profile.columns if c.column_name == name)
+    stats = next((c for c in profiles if c["column_name"] == name), {})
+    description = (f"{name} is a numerical measure with {column.unique_count:,} distinct values "
+                   f"and {column.missing_percentage:g}% missing.")
+    if all(stats.get(k) is not None for k in ("minimum", "maximum", "median")):
+        description += f" Values range from {stats['minimum']} to {stats['maximum']}, with a median of {stats['median']}."
+    return description
+
+
+def _field_plan(column):
+    name = column.column_name
+    if column.role == "numerical_measure":
+        return AnalyticalPlan(operation="distribution", metric=name)
+    if column.role == "date_time":
+        return AnalyticalPlan(operation="time_series", time_column=name, time_grain="year", aggregation="count_rows")
+    if column.role in DIMENSIONS and column.unique_count <= 500:
+        return AnalyticalPlan(operation="group_aggregate", group_by=[name], aggregation="count_rows",
+                              sort=AnalyticsSort(field="result", direction="desc"), limit=20)
+    return AnalyticalPlan(operation="aggregate", metric=name, aggregation="count_distinct")
+
+
+def _conversation_plan(question, profile, previous, column_profiles):
+    """Resolve short turns against public fields and the latest verified, version-scoped plan."""
+    columns = public_columns(profile)
+    text = re.sub(r"^(?:(?:now|please|can you|could you|can u|and|then) )+", "", normalized(question))
+    prior = AnalyticalPlan.model_validate(previous["plan"]) if previous and previous.get("plan") else None
+    if asks_to_chart_result(question):
+        if previous and previous.get("overview"):
+            options = [c for c in columns.values() if c.unique_count > 1 and (
+                c.role == "numerical_measure" or c.role in DIMENSIONS and c.unique_count <= 30)]
+            if options:
+                return _field_plan(max(options, key=lambda c: (c.analytical_relevance == "high", c.nonmissing_count)))
+            return AnalyticalPlan(operation="missingness", limit=10)
+        if prior and prior.operation == "aggregate" and prior.calculations:
+            return prior.model_copy(update={"operation": "distribution", "aggregation": "none", "visualization": "auto"})
+        if prior and prior.operation == "aggregate" and prior.metric in columns:
+            return _field_plan(columns[prior.metric]).model_copy(update={
+                "filters": prior.filters, "use_previous_selection": prior.use_previous_selection})
+        return None
+
+    def field(token):
+        exact = [name for name in columns if normalized(name) == token]
+        matches = exact or [name for name in columns if token in aliases(name)]
+        return matches[0] if len(matches) == 1 else None
+
+    counts = re.fullmatch(r"how many records are in each (.+) group", text)
+    if counts and (name := field(counts[1])) and columns[name].role in DIMENSIONS:
+        return AnalyticalPlan(operation="group_aggregate", group_by=[name], aggregation="count_rows", limit=100)
+    trend = re.fullmatch(r"how does (average (.+)|the share of rows where (.+) is true|the number of records) change over (.+)", text)
+    if trend and (time := field(trend[4])) and columns[time].role == "date_time":
+        metric = field(trend[2] or trend[3]) if trend[2] or trend[3] else ""
+        if metric is not None:
+            return AnalyticalPlan(operation="time_series", metric=metric, time_column=time, limit=100,
+                                  time_grain="year" if columns[time].semantic_meaning == "Calendar year" else "month",
+                                  aggregation="mean" if trend[2] else "percentage" if trend[3] else "count_rows")
+
+    if prior:
+        match = re.fullmatch(r"(?:what about |how about |show |use |calculate |give me |what is |what s )?(?:the |its )?"
+                             r"(median|average|mean|total|sum|min|minimum|max|maximum)(?: instead| of it| for it| of that)?", text)
+        group = re.fullmatch(r"(?:(?:break|split|group|compare|show)(?: it| that| them)?(?: down)? )?(?:by|across|per) (.+)", text)
+        change = re.fullmatch(r"(?:what about|how about|same for|instead use|do the same for|only for|only in) (.+)", text)
+        where = re.fullmatch(r"(?:(?:now|and|only|same|filter|filter it) )*(where .+)", question.strip(), re.I)
+        if where and not prior.cohort_values:
+            parsed = _filters("records " + where[1], columns)
+            if parsed and parsed[1] and len(prior.filters + parsed[1]) <= 5:
+                return prior.model_copy(update={"filters": prior.filters + parsed[1]})
+        if change and not prior.cohort_values and not field(change[1]):
+            # Match a category only when the value identifies one dimension unambiguously.
+            matches = [(c["column_name"], item["value"]) for c in column_profiles
+                       if c["column_name"] in columns and columns[c["column_name"]].role in DIMENSIONS - {"date_time"}
+                       for item in c.get("category_frequencies", [])
+                       if isinstance(item["value"], str) and normalized(item["value"]) == change[1]]
+            if len(matches) == 1:
+                name, value = matches[0]
+                filters = [f for f in prior.filters if f.column != name or f.operator != "eq"]
+                if len(filters) < 5:
+                    return prior.model_copy(update={"filters": [*filters, PlanFilter(column=name, operator="eq", value=value)]})
+        if prior.operation in {"distribution", "aggregate", "group_aggregate", "time_series", "derive"} and not prior.cohort_values:
+            if (prior.metric or prior.aggregation == "count_rows") and prior.operation != "derive":
+                grain = {"monthly": "month", "quarterly": "quarter", "yearly": "year", "daily": "day",
+                         "by month": "month", "by year": "year", "by quarter": "quarter", "by day": "day"}
+                if text in grain and prior.aggregation != "none":
+                    time = prior.time_column or _time_column("", columns, grain[text])
+                    return prior.model_copy(update={"operation": "time_series", "time_column": time,
+                                                    "time_grain": grain[text], "visualization": "auto"})
+            if match and prior.metric and (prior.calculations or prior.metric in columns and columns[prior.metric].role == "numerical_measure"):
+                agg = {"average": "mean", "total": "sum", "minimum": "min", "maximum": "max"}.get(match[1], match[1])
+                operation = prior.operation if prior.operation == "time_series" else "group_aggregate" if prior.group_by else "aggregate"
+                return prior.model_copy(update={"operation": operation, "aggregation": agg, "visualization": "auto"})
+            if group and prior.operation != "derive" and (name := field(group[1])) and columns[name].role in DIMENSIONS - {"date_time"}:
+                return prior.model_copy(update={"group_by": [name], "visualization": "auto",
+                    "operation": "group_aggregate" if prior.operation == "aggregate" else prior.operation})
+            if change and (name := field(change[1])) and not prior.calculations:
+                if columns[name].role == "numerical_measure" and prior.aggregation not in {"count_rows", "percentage"}:
+                    return prior.model_copy(update={"metric": name})
+                if columns[name].role in DIMENSIONS and prior.group_by:
+                    return prior.model_copy(update={"group_by": [name]})
+
+    subject = re.sub(r"^(?:explain|describe|summari[sz]e|show|show me|tell me about|what is|what s|"
+                     r"what are the median and range of|plot|graph|visuali[sz]e|make a graph of) (?:the )?", "", text)
+    subject = re.sub(r"^(?:column|col|field) ", "", subject)
+    subject = re.sub(r" (?:column|col|field|about)$", "", subject)
+    if name := field(subject):
+        return _field_plan(columns[name])
+
+    # Resolve both operands independently. Never discard trailing filters or qualifiers.
+    pair = re.fullmatch(r"(?:how are |are )?(.+?) and (.+?) (?:associated|related|correlated|connected)(?: in the observed records)?", text)
+    pair = pair or re.fullmatch(r"(?:(?:what is|show|explain) (?:the )?)?(?:relationship|association|correlation) between (.+?) and (.+)", text)
+    pair = pair or re.fullmatch(r"(?:compare |plot )?(.+?) (?:vs|versus|against) (.+)", text)
+    pair = pair or re.fullmatch(r"how (?:does|is) (.+?) (?:relate to|related to|vary by|differ by|correlate with) (.+)", text)
+    if pair and (left := field(pair[1])) and (right := field(pair[2])) and left != right:
+        measures = [n for n in (left, right) if columns[n].role == "numerical_measure"]
+        groups = [n for n in (left, right) if columns[n].role in DIMENSIONS - {"date_time"}]
+        if len(measures) == 2:
+            return AnalyticalPlan(operation="correlation", metric=left, comparison_metric=right)
+        if measures and groups:
+            return AnalyticalPlan(operation="group_aggregate", group_by=groups, metric=measures[0], aggregation="mean")
+        if len(groups) == 2:
+            return AnalyticalPlan(operation="group_aggregate", group_by=groups, aggregation="count_rows",
+                                  visualization="heatmap", limit=100)
+    return None
+
+
+def _explicit_conditions(question, columns):
+    """Normalize informal conditions only when the whole suffix parses as typed filters."""
+    if re.search(r"\bwhere\b", question, re.I):
+        return question
+    split = re.fullmatch(r"(.+?)\s+(?:with|for|when|among)\s+(?:(?:people|customers|employees|patients|rows|records) (?:with )?)?(.+)", question, re.I)
+    if split:
+        candidate = split[1] + " where " + split[2]
+        try:
+            parsed = _filters(candidate, columns)
+        except NeedsClarification:
+            return question
+        if parsed and parsed[1]:
+            return candidate
+    return question
+
+
 def plan_analytics(question: str, profile: SemanticProfile, previous: dict | None, history: list[dict],
                    ai: AITasks, use_ai: bool, column_profiles=(), preference=None) -> tuple[AnalyticalPlan, str]:
+    # Accept an answer to the specific alternatives offered on the last turn.
+    if history and history[-1]["role"] == "assistant":
+        prompt = history[-1]["content"]
+        offered = re.fullmatch(r"Do you want the distribution of (.+), its average, or a comparison across groups\?", prompt)
+        reply = re.fullmatch(r"(?:(?:its|the|show|please) )*(average|distribution|median|minimum|maximum|sum|mean)", normalized(question))
+        if offered and reply and offered[1] in public_columns(profile):
+            question = f"{reply[1]} of {offered[1]}"
+    question = _explicit_conditions(question, public_columns(profile))
+    try:
+        resolved = _conversation_plan(question, profile, previous, column_profiles)
+        if resolved is None and re.search(r"\bwhere\b", question, re.I):
+            parsed = _filters(question, public_columns(profile))
+            if parsed and parsed[1] and parsed[0].strip():
+                base = _conversation_plan(parsed[0].strip(), profile, previous, column_profiles)
+                if base and not base.cohort_values and len(base.filters + parsed[1]) <= 5:
+                    resolved = base.model_copy(update={"filters": base.filters + parsed[1]})
+    except NeedsClarification as error:
+        return AnalyticalPlan(operation="clarify", clarification=str(error)), "local_validation"
+    if resolved and not (preference not in {None, "auto"} and _chart_subject(question, public_columns(profile))):
+        return resolved, "column_profile" if not resolved.filters and not resolved.group_by and not resolved.use_previous_selection else "conversation"
     prior = (previous or {}).get("plan") or {}
     metric = prior.get("metric", "")
     steps = prior.get("calculations") or []
@@ -720,17 +891,22 @@ def _plan_analytics(question, profile, previous, history, ai, use_ai, column_pro
     count = _category_count(question, suggestions, labels)
     if count:
         return count, "profile_filters"
-    followup = previous and re.search(r"\b(?:their|those|these|them|same groups|previous|last result|it)\b", wording)
+    followup = previous and re.search(r"\b(?:their|those|these|them|same|previous|last result|it|that|instead|what about|how about|break down)\b", wording)
     known_shortcut = asks_to_chart_result(question) or re.fullmatch(
         r"(?:now )?(?:show (?:me )?|give me )?(?:the )?(?:top|bottom) \d+(?: (?:rows|results|please))?", wording,
     )
     if not known_shortcut and not (
         (arithmetic or ANALYTICAL_INTENT.search(wording) or requested_chart(question) != "auto" or
+         (hits and re.search(r"\b(?:which|how|explain|describe|vary|affect\w*|impact\w*|patterns?|insights?|drivers?|contribut\w*|break down|split|grouped)\b", wording)) or
+         (followup and (hits or labels) and re.search(r"\b(?:same|instead|what about|how about|break down)\b", wording)) or
          (preference not in {None, "auto", "none", "table"} and _chart_subject(question, suggestions))
          or ((hits or labels) and re.search(r"\b(?:more|less|fewer|higher|lower|than|versus|vs|likely|tend to)\b", wording)))
         and (hits or labels or DATASET_SCOPE.search(wording) or followup)
     ):
-        return AnalyticalPlan(operation="clarify", clarification=RELEVANT_QUESTION), "local_scope"
+        example = next((c.column_name for c in suggestions.values() if c.role == "numerical_measure"), None)
+        return AnalyticalPlan(operation="clarify", clarification=RELEVANT_QUESTION.replace(
+            "What is the median of [column]?", f"What is the median of {example}?" if example else "What is this data about?"
+        )[:500]), "local_scope"
     if previous and question.strip().casefold() == previous.get("question", "").strip().casefold():
         prior = AnalyticalPlan.model_validate(previous["plan"])
         if not prior.use_previous_selection:
@@ -759,8 +935,11 @@ def _plan_analytics(question, profile, previous, history, ai, use_ai, column_pro
     ):
         return candidate, "local"
     if use_ai:
+        prior = (previous or {}).get("plan", {}) if followup else {}
+        related = {prior.get("metric"), prior.get("comparison_metric"), prior.get("time_column"),
+                   *prior.get("group_by", []), *(item["column"] for item in prior.get("filters", []))}
         selected = sorted(suggestions.values(), key=lambda column: (
-            column.column_name not in hits, column.analytical_relevance == "low",
+            column.column_name not in hits, column.column_name not in related, column.analytical_relevance == "low",
         ))[:16]
         request = StructuredRequest(
             task="query_plan",
@@ -785,7 +964,8 @@ def _plan_analytics(question, profile, previous, history, ai, use_ai, column_pro
                 "Return clarify for greetings, general knowledge, irrelevant text, missing analytical intent, "
                 "or when a requested subject cannot be grounded in the supplied columns. "
                 "Never substitute an unrelated column or invent a calculation. "
-                "Use history only to resolve an explicit reference to an earlier dataset analysis. "
+                "Resolve short follow-ups from the most recent relevant verified analysis. Preserve the prior "
+                "metric, filters, grouping and calculations unless changed. Independent questions start fresh. "
                 "Choose correlation only for a requested association between numerical measures. "
                 "For a chart of category frequencies, group row counts by the category. "
                 "For percentage use a boolean indicator, or an explicit positive category. "
@@ -804,6 +984,7 @@ def _plan_analytics(question, profile, previous, history, ai, use_ai, column_pro
             ),
             context=json.dumps({
                 "question": question, "has_previous_selection": bool(previous and previous.get("selection")),
+                "previous_plan": prior or None,
                 "category_matches": [{"column": n, "value": v[:120]} for n, v in labels[:12]],
                 "chart_preference": preference or "auto",
                 "columns": [{"name": col.column_name[:255], "role": col.role, "meaning": col.semantic_meaning[:100],
@@ -846,7 +1027,7 @@ def _plan_analytics(question, profile, previous, history, ai, use_ai, column_pro
                 return AnalyticalPlan(operation="clarify", clarification="Which groups and recorded outcome would you like to compare?"), "local_validation"
             if plan.operation == "clarify":
                 return AnalyticalPlan(operation="clarify", clarification=(
-                    unresolved or "Please specify what you want to calculate and which dataset columns to use."
+                    unresolved or _clarify_options(suggestions, hits)
                 )), response.model
             if ratio_op and plan.operation != ratio_op:
                 return AnalyticalPlan(operation="clarify", clarification="Which columns define the measure and its weight or denominator?"), "local_validation"
@@ -911,11 +1092,19 @@ def _plan_analytics(question, profile, previous, history, ai, use_ai, column_pro
                     )), "local_validation"
             return plan, response.model
         except LLMError:
-            message = unresolved or (
-                "I couldn’t plan that analysis. Try specifying the calculation and exact column name."
-            )
+            message = unresolved or _clarify_options(suggestions, hits)
     elif unresolved:
         message = unresolved
     else:
-        message = "I could not match that wording to a local operation. Try naming the column and calculation, or turn on AI-assisted planning in Settings."
+        message = _clarify_options(suggestions, hits)
     return AnalyticalPlan(operation="clarify", clarification=message), "local"
+
+
+def _clarify_options(columns, hits):
+    names = [n for n in columns if n in hits]
+    if names:
+        subject = names[0][:100]
+        if columns[names[0]].role == "numerical_measure":
+            return f"Do you want the distribution of {subject}, its average, or a comparison across groups?"
+        return f"Should I count records by {subject}, or compare a measure across its groups?"
+    return "Which field should I analyze? You can ask “What is this data about?” to see the available fields."

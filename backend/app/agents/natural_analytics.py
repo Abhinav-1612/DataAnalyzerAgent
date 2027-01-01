@@ -6,7 +6,7 @@ from app.schemas.analytics import AnalyticalPlan
 from app.schemas.semantic import SemanticProfile
 from app.services.analytics_planning import (
     NeedsClarification, asks_for_column_count, asks_for_column_names, asks_for_numeric_summary,
-    plan_analytics, requested_chart,
+    asks_for_overview, describe_measure, plan_analytics, requested_chart,
 )
 from app.services.analytics_results import cohort_breakdown, summarize
 from app.services.dataset_storage import dataset_artifact, get_dataset
@@ -24,17 +24,29 @@ def planning(state: WorkflowState, context: WorkflowContext):
     context.db.rollback()
     question = state["user_question"]
     column_count = asks_for_column_count(question)
-    if column_count or asks_for_column_names(question):
+    overview = asks_for_overview(question)
+    if overview or column_count or asks_for_column_names(question):
         columns = [{"column": column.column_name, "data_type": column.data_type} for column in profile.columns]
         if len(columns) != profile.column_count or profile.dataset_version != state["dataset_version"]:
             raise ValueError("The column list does not match the current dataset profile.")
         noun = "column" if len(columns) == 1 else "columns"
+        answer = f"This dataset has {len(columns)} {noun}."
+        if overview:
+            answer = f"This dataset has {profile.row_count:,} rows and {len(columns)} {noun}."
+            for label, roles in (("Measures", {"numerical_measure"}), ("Groups", {"categorical_dimension", "boolean", "geographic_dimension"}),
+                                 ("Time", {"date_time"})):
+                names = [c.column_name for c in profile.columns if c.role in roles]
+                if names:
+                    answer += f" {label} include {', '.join(names[:5])}."
+            if profile.relationships:
+                left, right = profile.relationships[0].columns
+                answer += f" You can explore the relationship between {left} and {right}."
         return {
             "terminal_status": "completed",
             "validation_result": _assessment({"columns": "passed"}, []),
             "analytics_draft": {
                 "result_kind": "column_count" if column_count else "column_list",
-                "answer": f"This dataset has {len(columns)} {noun}.",
+                "answer": answer,
                 "results": [] if column_count else columns,
             },
         }, {"operation": "list_columns", "source": "dataset_schema"}, []
@@ -75,6 +87,8 @@ def planning(state: WorkflowState, context: WorkflowContext):
     if preference and preference != "auto":
         plan = plan.model_copy(update={"visualization": preference})
     updates: WorkflowState = {"analytical_plan": plan.model_dump(mode="json")}
+    if source == "column_profile" and plan.operation == "distribution":
+        updates["column_description"] = describe_measure(plan.metric, columns, profile)
     if preference and preference != "auto":
         updates["visualize"] = preference not in {"none", "table"}
     if plan.operation == "clarify":
@@ -136,6 +150,8 @@ def _draft(plan: AnalyticalPlan, state: WorkflowState) -> dict:
     )})
     draft = summarize(visible_plan, state["analytics_result"], figure.get("data", []) if isinstance(figure, dict) else [],
                       state.get("analytics_assumptions", []))
+    if state.get("column_description"):
+        draft["answer"] = state["column_description"] + " " + draft["answer"]
     if (state.get("previous_analytics") or {}).get("from_dataset_history"):
         draft["assumptions"].append("This chart request uses the latest completed analysis for this dataset version.")
     if state.get("analytics_chart_note"):

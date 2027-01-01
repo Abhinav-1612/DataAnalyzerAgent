@@ -33,6 +33,7 @@ class WorkflowState(TypedDict, total=False):
     analytics_figure: dict | None
     analytics_chart_note: str | None
     analytics_draft: dict
+    column_description: str
     analytics_assumptions: list[str]
     analytics_selection: dict | None
     execution_result: dict
