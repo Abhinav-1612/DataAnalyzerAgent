@@ -31,6 +31,30 @@
 .forge-logo b, .forge-logo svg, .forge-steps svg, .forge-label, .forge a:not(.forge-cta):hover { color: var(--blue); }
 .forge-nav { gap: 36px; color: #445370; }
 .forge-login { padding: 9px 17px; border: 1px solid #c5d6f3; border-radius: 11px; }
+.forge-access { display: flex; align-items: center; gap: clamp(10px, 2vw, 24px); white-space: nowrap; }
+.forge-access .forge-login { background: var(--blue); color: white; border-color: transparent; }
+.forge-access .forge-login:hover { background: #1349c2; }
+.forge-access button:first-child:hover { color: var(--blue); }
+@media (max-width: 370px) {
+  .forge-logo svg { display: none; }
+  .forge-access { font-size: 14px; }
+}
+body:has(.auth-dialog[open]) { overflow: hidden; }
+.auth-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(440px, 92vw);
+  max-height: 92dvh;
+  border: 0;
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 24px 90px #081a4440;
+}
+.auth-dialog::backdrop { background: #081b4266; backdrop-filter: blur(6px); }
+.auth-dialog .auth-panel { width: 100%; border: none; }
+.auth-close { position: absolute; right: 12px; top: 12px; padding: 9px; border-radius: 50%; }
+.auth-close:hover { background: var(--inset); }
 .forge-intro {
   min-height: clamp(620px, calc(96svh - 76px), 920px);
   display: grid;
