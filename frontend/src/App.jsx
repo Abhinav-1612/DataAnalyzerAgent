@@ -4,6 +4,7 @@ import { LoadingSkeleton } from './components/UI'
 import { WorkspaceProvider } from './context/WorkspaceContext'
 import SessionProvider, { RequireAccount } from './context/SessionProvider'
 import AuthPage from './pages/AuthPage'
+import LandingPage from './pages/LandingPage'
 import AppLayout from './layouts/AppLayout'
 import DashboardPage from './pages/DashboardPage'
 import DatasetPage from './pages/DatasetPage'
@@ -19,6 +20,7 @@ function App() {
   return (
     <BrowserRouter><SessionProvider><Suspense fallback={<LoadingSkeleton label="Loading workspace" />}>
       <Routes>
+        <Route path="welcome" element={<LandingPage />} />
         <Route path="login" element={<AuthPage key="login" />} />
         <Route path="register" element={<AuthPage registration key="register" />} />
         <Route element={<RequireAccount />}>

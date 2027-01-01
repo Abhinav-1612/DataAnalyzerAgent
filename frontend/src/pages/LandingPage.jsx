@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useSession } from '../context/session'
 import { ArrowDown, ArrowRight, ChartNoAxesCombined, ChartSpline, FileSpreadsheet, ScanSearch, SlidersHorizontal, FileDown } from 'lucide-react'
 import '../styles/landing.css'
 
@@ -105,6 +106,9 @@ const steps = [
 ]
 
 export default function LandingPage() {
+  const { account } = useSession()
+  const start = account ? '/' : '/register'
+  const action = account ? 'Open dashboard' : 'Sign in'
   const root = useRef(null)
   useEffect(() => {
     const observer = new IntersectionObserver(entries => {
@@ -120,7 +124,7 @@ export default function LandingPage() {
     <header><nav aria-label="Main">
       <a className="forge-logo" href="#top"><ChartNoAxesCombined size={29} strokeWidth={2.6}/> InsightForge <b>AI</b></a>
       <div className="forge-nav"><a href="#explore">Interactive demo</a><a href="#workflow">How it works</a><a href="#questions">FAQ</a></div>
-      <Link className="forge-login" to="/login">Sign in <ArrowRight size={17}/></Link>
+      <Link className="forge-login" to={account ? '/' : '/login'}>{action} <ArrowRight size={17}/></Link>
     </nav></header>
     <main>
       <section className="forge-intro">
@@ -128,7 +132,7 @@ export default function LandingPage() {
         <div className="forge-lead">
           <h1>See the story<br/>in <em>your data.</em></h1>
           <p>Upload a CSV or Excel file. InsightForge builds a chart gallery, flags data quality issues and helps you investigate the patterns.</p>
-          <div className="forge-actions"><Link to="/register" className="forge-cta">Create an account <ArrowRight size={19}/></Link>
+          <div className="forge-actions"><Link to={start} className="forge-cta">{account ? action : 'Create an account'} <ArrowRight size={19}/></Link>
             <a href="#explore">Try the demo <ArrowDown size={17}/></a></div>
         </div>
       </section>
@@ -160,7 +164,7 @@ export default function LandingPage() {
         <details><summary>Can I explore my data without using AI?</summary><p>Yes. Profiling, cleaning previews and the automatic gallery run through the analytics engine. Some complex chat requests use AI to plan calculations.</p></details>
         <details><summary>What happens when I clean my data?</summary><p>After you approve a preview, InsightForge saves a new version. You can return to the original and reopen saved charts from earlier versions.</p></details>
       </section>
-      <footer><h2>Bring your own data.</h2><Link className="forge-cta" to="/register">Get started <ArrowRight size={19}/></Link><Link to="/login">Sign in</Link></footer>
+      <footer><h2>Bring your own data.</h2><Link className="forge-cta" to={start}>{account ? action : 'Get started'} <ArrowRight size={19}/></Link>{!account && <Link to="/login">Sign in</Link>}</footer>
     </main>
   </div>
 }

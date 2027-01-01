@@ -16,7 +16,7 @@ export default function Sidebar({ open, close }) {
   const initials = settings.name.trim().split(/\s+/).slice(0, 2).map((word) => word[0]).join('').toUpperCase() || 'A'
   return <aside className={'sidebar ' + (open ? 'sidebar-open' : '')} aria-label="Workspace navigation">
     <div className="brand-row">
-      <Link to="/" className="brand" onClick={close}>
+      <Link to="/welcome" className="brand" title="View landing page" onClick={close}>
         <span className="brand-mark"><ChartNoAxesCombined size={21} strokeWidth={2.35} /></span>
         <span className="brand-wordmark">InsightForge<span className="brand-ai"> AI</span></span>
       </Link>
