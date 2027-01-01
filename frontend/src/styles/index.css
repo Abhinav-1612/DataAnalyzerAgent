@@ -1,7 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --display: "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  font-family: "DM Sans Variable", system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -38,7 +39,6 @@
   --red: #422629;
   --red-text: #ffb0b4;
   --shadow: 0 2px 8px #0003;
-  --display: inherit;
 }
 
 :root:not([data-theme="dark"]) {
@@ -75,10 +75,10 @@
   --red: #fbe8e9;
   --red-text: #9c3440;
   --shadow: 0 6px 18px #224c9420;
-  --display: inherit;
 }
 
 * { box-sizing: border-box; }
+h1, h2, h3, .brand, .forge-logo { font-family: var(--display); }
 body { margin: 0; min-width: 320px; min-height: 100vh; color: var(--ink); background: var(--canvas); font-size: 14px; }
 button, a, input, select, textarea, summary { -webkit-tap-highlight-color: transparent; }
 button, summary, select { cursor: pointer; }
@@ -99,7 +99,7 @@ p, h1, h2, h3, strong, small { overflow-wrap: anywhere; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-size: 19px; font-weight: 720; letter-spacing: -.035em; white-space: nowrap; }
 .sidebar .brand { display: flex; flex-direction: column; align-items: flex-start; width: fit-content; gap: 13px; }
 .brand-mark { width: 36px; height: 36px; flex: none; transition: transform .3s ease; }
-.brand-wordmark { font-family: var(--display); font-size: clamp(24px, 2.3vw, 29px); font-weight: 700; line-height: 1; letter-spacing: -.05em; }
+.brand-wordmark { font-size: clamp(23px, 2.2vw, 28px); font-weight: 800; line-height: 1.15; letter-spacing: -.045em; }
 .brand-ai { color: var(--accent-text); }
 .nav-list, .sidebar-footer { display: grid; gap: 5px; }
 .nav-item { display: flex; align-items: center; gap: 11px; border: 1px solid transparent; border-radius: 8px; min-height: 42px; padding: 9px 11px; color: var(--secondary); font-weight: 570; transition: background .18s, border-color .18s, color .18s; }
@@ -219,7 +219,7 @@ p, h1, h2, h3, strong, small { overflow-wrap: anywhere; }
     url('../assets/analytics-daylight.jpg') right center / cover no-repeat;
 }
 :root .welcome-copy { max-width: 56%; }
-:root .welcome-card h2 { font-size: clamp(28px, 3.15vw, 52px); color: var(--ink); }
+:root .welcome-card h2 { font-size: clamp(28px, 3.15vw, 52px); color: var(--ink); font-weight: 760; line-height: 1.13; letter-spacing: -.045em; }
 .welcome-card h2 span { color: var(--accent-text); }
 .welcome-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .workspace-waves {

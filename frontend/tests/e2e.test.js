@@ -92,6 +92,12 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
     const welcome = page.locator('.welcome-card')
     await welcome.waitFor(timeout)
+    const fonts = await page.evaluate(async () => {
+      await document.fonts.ready
+      return Array.from(document.fonts).filter(face => face.status === 'loaded').map(face => face.family)
+    })
+    assert.ok(fonts.includes('Plus Jakarta Sans Variable') && fonts.includes('DM Sans Variable'))
+    assert.ok(await page.locator('.sidebar').evaluate(el => el.scrollWidth <= el.clientWidth))
     assert.ok(await page.locator('.sidebar img.brand-mark').evaluate(async image => {
       await image.decode()
       return image.naturalWidth > 0

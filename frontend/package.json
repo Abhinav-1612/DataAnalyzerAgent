@@ -11,6 +11,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.2",
+    "@fontsource-variable/plus-jakarta-sans": "^6.0.2",
     "axios": "^1.7.9",
     "lucide-react": "^0.468.0",
     "plotly.js": "^4.3.1",

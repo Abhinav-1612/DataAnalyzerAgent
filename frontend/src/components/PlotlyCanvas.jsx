@@ -36,7 +36,7 @@ export default function PlotlyCanvas({ chart, execution }) {
     layout={{
       ...layout, autosize: true, paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
       uniformtext: { minsize: 11, mode: 'hide' },
-      font: { ...layout.font, family: 'Inter, system-ui, sans-serif', color: dark ? '#f1f6ff' : '#263652' },
+      font: { ...layout.font, family: 'DM Sans Variable, system-ui, sans-serif', color: dark ? '#f1f6ff' : '#263652' },
       xaxis: axis(layout.xaxis), yaxis: axis(layout.yaxis), uirevision: execution,
     }}
     config={{
