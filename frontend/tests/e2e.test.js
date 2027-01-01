@@ -76,12 +76,17 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     const source = hero.match(/url\("([^"]+)"\)/)?.[1]
     assert.match(source, /analytics-daylight.*\.jpg/)
     assert.ok((await page.request.get(source)).ok(), 'The dashboard artwork should load')
+    const layout = card => [card.offsetHeight, card.offsetWidth, getComputedStyle(card.querySelector('h2')).fontFamily,
+      getComputedStyle(card, '::before').backgroundPosition]
+    const lightLayout = await welcome.evaluate(layout)
     await button('Use dark theme').click()
     await button('Use light theme').waitFor(timeout)
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
-    assert.match(await welcome.evaluate((card) => getComputedStyle(card).backdropFilter), /blur/)
+    assert.deepEqual(await welcome.evaluate(layout), lightLayout)
+    const darkHero = await welcome.evaluate(card => getComputedStyle(card, '::before').backgroundImage)
+    assert.ok(darkHero.includes(source) && darkHero !== hero, 'Same laptop image with a different contrast overlay')
     const background = await page.locator('.app-shell').evaluate((shell) => getComputedStyle(shell, '::before').backgroundImage)
-    assert.match(background, /analytics-backdrop.*\.webp/)
+    assert.ok(background.includes(source))
     await page.emulateMedia({ reducedMotion: 'reduce' })
     assert.equal(await welcome.evaluate((card) => getComputedStyle(card).animationName), 'none')
     await page.emulateMedia({ reducedMotion: 'no-preference' })
