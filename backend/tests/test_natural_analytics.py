@@ -150,12 +150,22 @@ def test_column_list_uses_the_uploaded_schema_without_groq(client):
         "Name all the fields.",
         "Which attributes are available?",
         "What data fields does this dataset contain?",
+        "what are columns in it",
+        "name the columns present in this dataaset",
+        "name the columns present in this dataset",
+        "Which headers does it have?",
+        "List the fields in my uploaded spreadsheet",
+        "Show the columns that it contains",
     ):
         names = ask(client, url, wording, use_ai=True)
         assert names["status"] == "completed", names
         assert names["result_kind"] == "column_list"
         assert names["results"] == result["results"]
         assert names["chart"] is None
+    for wording in ("how many columns in it", "How many columns does it have?", "column count for this data set"):
+        count = ask(client, url, wording)
+        assert count["result_kind"] == "column_count"
+        assert "7 columns" in count["answer"]
     assert ask(client, url, "What columns are missing the most values?")["result_kind"] == "analysis"
     unsupported = ask(client, url, "Tell me a joke", use_ai=True)
     assert unsupported["status"] == "needs_clarification"

@@ -49,9 +49,26 @@ def normalized(text: str) -> str:
     return " ".join(re.findall(r"[^\W_]+", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text).casefold()))
 
 
-def asks_for_column_names(question: str) -> bool:
+def _schema_wording(question: str) -> str:
+    """Resolve references to the active upload only for schema questions."""
     text = normalized(question)
+    text = re.sub(r"\bdata set\b", "dataset", text)
+    # Limit fuzzy matching to a dataset noun. Never rewrite actual analysis inputs.
+    text = re.sub(
+        r"\bd[a-z]{5,8}\b",
+        lambda m: "dataset" if SequenceMatcher(None, m[0], "dataset").ratio() >= 0.85 else m[0],
+        text,
+    )
+    text = re.sub(r"\b(?:the |this |my |our )?(?:uploaded |selected |current )?(?:dataset|file|table|spreadsheet|csv|data)\b",
+                  "dataset", text)
+    text = re.sub(r"\b(in|of|from|for|does) (?:it|this|that|here)\b", r"\1 dataset", text)
+    text = re.sub(r"\b(?:it|this|that) (has|contains|includes)\b", r"dataset \1", text)
     text = re.sub(r"\b(?:colums?|colou?mns?|cloumns?|colunms?|collumns?|cols?)\b", "columns", text)
+    return text
+
+
+def asks_for_column_names(question: str) -> bool:
+    text = _schema_wording(question)
     text = re.sub(
         r"\b([a-z]{5,9})(?= names?\b|$)",
         lambda match: "column" if SequenceMatcher(None, match[1], "column").ratio() >= 0.9 else match[1],
@@ -63,8 +80,8 @@ def asks_for_column_names(question: str) -> bool:
         r"(?:all )?(?:the )?(?:categories or )?(?:dataset |data )?"
         r"(?:names? of (?:the )?)?(?:columns?|headers?|fields?|attributes?|variables?)(?: names?)?"
         r"(?: (?:are )?(?:present|available|included|there))?"
-        r"(?: (?:(?:in|of|from|for) (?:this |the |my |current )?(?:dataset|data|table|file)"
-        r"|does (?:this |the |my |current )?(?:dataset|data|table|file) (?:have|contain|include)))?"
+        r"(?: (?:(?:in|of|from|for) dataset|does dataset (?:have|contain|include)"
+        r"|(?:that )?dataset (?:has|contains|includes)))?"
         r"(?: (?:list|here|please|plz|pls))?",
         text,
     ))
@@ -73,10 +90,10 @@ def asks_for_column_names(question: str) -> bool:
 def asks_for_column_count(question: str) -> bool:
     return bool(re.fullmatch(
         r"(?:(?:please )?(?:tell|give|show)(?: me)? )?"
-        r"(?:how many (?:columns?|fields?)(?: are there| does (?:this|the|my) dataset have)?"
-        r"|(?:the )?(?:total |number of )?(?:column count|number of columns?)|count (?:the )?columns?)"
-        r"(?: (?:are )?in (?:this|the|my) (?:dataset|file|table))?",
-        normalized(question),
+        r"(?:how many (?:columns?|fields?)(?: are there| does dataset have)?"
+        r"|(?:the )?(?:total |number of )?(?:columns? count|number of columns?)|count (?:the )?columns?)"
+        r"(?: (?:are )?(?:in|of|for) dataset)?",
+        _schema_wording(question),
     ))
 
 
