@@ -48,7 +48,7 @@ export default function DashboardPage() {
         <Waves compact />
         <div className="welcome-copy">
           <h2>Welcome, <span>{settings.name.trim().split(/\s+/)[0] || 'Analyst'}</span></h2>
-          <p>Explore your datasets, check data quality, and ask questions in plain English.</p>
+          <p>{latest ? 'Pick up a recent analysis or explore a new question.' : 'Upload your first spreadsheet to see your charts and check for missing data.'}</p>
           <div className="welcome-actions">
             <Link className="button primary" to={analysisLink(latest)}>Start an analysis <ArrowRight size={16} /></Link>
             {!!profiles.length && <a className="text-link" href="#quality-snapshot">Explore quality ↓</a>}

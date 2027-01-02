@@ -1,5 +1,6 @@
 import { ChevronRight, Database, FileText, History, House, Plus, Settings2, X } from 'lucide-react'
 import { Link, NavLink } from 'react-router-dom'
+import Wordmark from './Wordmark'
 import { useWorkspace } from '../context/workspace'
 
 const links = [
@@ -18,9 +19,9 @@ export default function Sidebar({ open, close }) {
     <div className="brand-row">
       <Link to="/welcome" className="brand" title="View landing page" onClick={close}>
         <img className="brand-mark" width="48" height="48" src="/insightforge.svg" alt="" />
-        <span className="brand-wordmark">InsightForge<span className="brand-ai"> AI</span></span>
+        <Wordmark />
       </Link>
-      <p className="brand-caption">Your AI data analyst</p>
+      <p className="brand-caption">Your analytics workspace</p>
       <button type="button" aria-label="Close navigation" onClick={close} className="icon-button mobile-only"><X size={19} /></button>
     </div>
     <nav className="nav-list" aria-label="Workspace">
