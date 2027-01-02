@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, X } from 'lucide-react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { ErrorState } from '../components/UI'
-import Wordmark from '../components/Wordmark'
 import { useSession } from '../context/session'
 
 export default function AuthPage({ registration = false, onModeChange }) {
@@ -40,13 +39,13 @@ export default function AuthPage({ registration = false, onModeChange }) {
     }
   }
 
-  const brand = <><img className="brand-mark" width="36" height="36" src="/insightforge.svg" alt="" /><Wordmark /></>
+  const brand = <><img className="brand-mark" width="36" height="36" src="/insightforge.svg" alt="" /><span>InsightForge<span className="brand-ai"> AI</span></span></>
   const switchLabel = registration ? 'Sign in' : 'Create an account'
   const panel =
     <section className="panel auth-panel" aria-labelledby="auth-title">
       {popup ? <span className="brand">{brand}</span> : <Link to="/" className="brand">{brand}</Link>}
       <h1 id="auth-title">{registration ? 'Create your account' : 'Sign in'}</h1>
-      <p>{registration ? 'Start a private workspace for your data, charts and reports.' : 'Pick up where you left off.'}</p>
+      <p>{registration ? 'Create a private workspace for your datasets and analyses.' : 'Open your datasets and analysis history.'}</p>
       {error && <ErrorState error={error} />}
       <form className="auth-form" onSubmit={submit}>
         <label className="field"><span>Email address</span><input type="email" autoComplete="username" maxLength={254} required value={email} onChange={(event) => setEmail(event.target.value)} /></label>

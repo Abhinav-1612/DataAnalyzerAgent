@@ -4,7 +4,6 @@ import { useSession } from '../context/session'
 import AuthPage from './AuthPage'
 import { ArrowDown, ArrowRight, ChartSpline, FileSpreadsheet, ScanSearch, SlidersHorizontal, FileDown } from 'lucide-react'
 import Waves from '../components/Waves'
-import Wordmark from '../components/Wordmark'
 import '../styles/landing.css'
 
 const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
@@ -60,7 +59,7 @@ export default function LandingPage() {
   },[])
   return <><div className="forge" ref={root} id="top">
     <header><nav aria-label="Main">
-      <a className="forge-logo" href="#top"><img className="brand-mark" width="36" height="36" src="/insightforge.svg" alt="" /><Wordmark /></a>
+      <a className="forge-logo" href="#top"><img className="brand-mark" width="36" height="36" src="/insightforge.svg" alt="" /> InsightForge <b>AI</b></a>
       <div className="forge-nav"><a href="#explore">Interactive demo</a><a href="#workflow">How it works</a><a href="#questions">FAQ</a></div>
       {account ? <Link className="forge-login" to="/">Open dashboard <ArrowRight size={17}/></Link>
         : <div className="forge-access">
@@ -72,8 +71,8 @@ export default function LandingPage() {
       <section className="forge-intro">
         <Waves/>
         <div className="forge-lead">
-          <h1>Read between<br/><em>the rows.</em></h1>
-          <p>Drop in a spreadsheet to see your first charts. Spot missing data, compare trends and ask questions in plain English.</p>
+          <h1>See the story<br/>in <em>your data.</em></h1>
+          <p>Upload a CSV or Excel file. InsightForge builds a chart gallery, flags data quality issues and helps you investigate the patterns.</p>
           <div className="forge-actions">{start('Create an account')}
             <a href="#explore">Try the demo <ArrowDown size={17}/></a></div>
         </div>

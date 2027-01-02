@@ -99,14 +99,8 @@ p, h1, h2, h3, strong, small { overflow-wrap: anywhere; }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--ink); font-size: 19px; font-weight: 720; letter-spacing: -.035em; white-space: nowrap; }
 .sidebar .brand { display: flex; flex-direction: column; align-items: flex-start; width: fit-content; gap: 13px; }
 .brand-mark { width: 36px; height: 36px; flex: none; transition: transform .3s ease; }
-.sidebar .wordmark { font-size: clamp(23px, 2.2vw, 28px); }
-.wordmark { font-family: var(--display); font-weight: 800; line-height: 1.2; letter-spacing: -.055em; white-space: nowrap; }
-.wordmark-forge { display: inline-block; color: var(--accent-text); transform: skewX(-8deg); }
-.wordmark-ai {
-  display: inline-block; vertical-align: .36em; padding: .29em .38em; border-radius: .42em;
-  background: linear-gradient(115deg, #1754dd, #5540d6); color: white; font-size: .49em;
-  line-height: 1; letter-spacing: .045em; font-weight: 800;
-}
+.brand-wordmark { font-size: clamp(23px, 2.2vw, 28px); font-weight: 800; line-height: 1.15; letter-spacing: -.045em; }
+.brand-ai { color: var(--accent-text); }
 .nav-list, .sidebar-footer { display: grid; gap: 5px; }
 .nav-item { display: flex; align-items: center; gap: 11px; border: 1px solid transparent; border-radius: 8px; min-height: 42px; padding: 9px 11px; color: var(--secondary); font-weight: 570; transition: background .18s, border-color .18s, color .18s; }
 .nav-item > svg { transition: transform .18s ease; }
