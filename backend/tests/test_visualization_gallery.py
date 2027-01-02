@@ -19,7 +19,7 @@ def test_gallery_across_uploads(client,columns,records):
     listing = client.get(url).json()
     assert listing["version"] == 1
     cards = listing["candidates"]
-    assert not any(card["plan"].get("visualization") in {"pairwise", "box"} for card in cards)
+    assert not any(card["plan"].get("visualization") == "pairwise" for card in cards)
     if records == "A,1":
         assert not cards
         return
@@ -28,7 +28,29 @@ def test_gallery_across_uploads(client,columns,records):
         result = client.post(url+"/1/render",json=card["plan"])
         assert result.status_code == 200,(card,result.text)
         snapshot = result.json()
+        assert snapshot["description"] and snapshot["explanation"]
         assert snapshot["version"] == 1 and snapshot["matched_rows"] == records.count(";")+1
+
+
+def test_automatic_chart_mix_for_wide_numeric_data(client):
+    data = "Outcome,Age,Glucose,BMI,Visits,Score,Hours,Income,Cost\n" + "".join(
+        f"{int(i >= 8)},{20+i},{90+i*2},{18+i},{i%4},{100-i},{i%5},{i*20},{i*3}\n" for i in range(12))
+    url = upload(client, data.encode()).removesuffix("/analytics") + "/visualizations"
+    cards = client.get(url).json()["candidates"]
+    charts = {}
+    for card in cards[:4]:
+        response = client.post(url + "/1/render", json=card["plan"])
+        assert response.status_code == 200, response.text
+        chart = response.json()
+        charts[chart["figure"]["kind"]] = chart
+    assert {"pie", "box", "correlation_heatmap"} <= set(charts)
+    assert sorted(charts["pie"]["figure"]["data"][0]["values"]) == [4, 8]
+    assert "66.7%" in charts["pie"]["explanation"]
+    assert charts["box"]["figure"]["data"][0]["median"] == [23.5, 29.5]
+    assert "23.5" in charts["box"]["explanation"]
+    matrix = charts["correlation_heatmap"]["figure"]["data"][0]
+    assert len(matrix["x"]) == 6
+    assert matrix["z"][matrix["y"].index("Age")][matrix["x"].index("Glucose")] == pytest.approx(1)
 
 
 def test_verified_gallery_customization_and_bookmarks(client):

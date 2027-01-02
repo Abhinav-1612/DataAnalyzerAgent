@@ -150,6 +150,13 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     const missing = page.getByRole('region', { name: 'Missing values chart' }).locator('.js-plotly-plot')
     await missing.locator('.main-svg').first().waitFor(timeout)
     assert.deepEqual(await missing.evaluate((plot) => Array.from(plot.data[0].customdata)), ['Sensor_Reading', 'Drought_Status'])
+    const gallery = page.locator('.chart-gallery')
+    for (const type of ['pie', 'box', 'heatmap']) {
+      await page.waitForFunction(kind => [...document.querySelectorAll('.chart-gallery .js-plotly-plot')]
+        .some(plot => plot.data?.[0]?.type === kind && plot.querySelector('.main-svg')), type, timeout)
+    }
+    await gallery.locator('.chart-takeaway p:nth-child(2)').nth(3).waitFor(timeout)
+    assert.equal(await gallery.locator('.chart-takeaway').count(), 4)
     await link('Data Preview').click()
     await page.getByText('Aster', { exact: true }).first().waitFor(timeout)
     await link('Column Analysis').click()

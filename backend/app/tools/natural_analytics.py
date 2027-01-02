@@ -45,7 +45,9 @@ class PreparedAnalytics:
 
 
 def _groups(plan: AnalyticalPlan, columns: dict) -> None:
-    if any(name not in columns or columns[name].role not in DIMENSIONS for name in plan.group_by):
+    if any(name not in columns or (columns[name].role not in DIMENSIONS and not (
+        columns[name].role == "numerical_measure" and columns[name].unique_count == 2
+    )) for name in plan.group_by):
         raise NeedsClarification("Which dataset dimension should I group by? Identifiers, free text, and sensitive columns cannot be used.")
     if any(columns[name].unique_count > 500 for name in plan.group_by):
         raise NeedsClarification("Choose a grouping column with at most 500 distinct values, or use a coarser time period.")

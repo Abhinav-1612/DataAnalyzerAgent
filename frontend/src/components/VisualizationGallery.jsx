@@ -35,7 +35,7 @@ function Editor({ initial, fields, apply }) {
   const [draft, set] = useState(initial)
   const update = patch => set(current => ({ ...current, ...patch }))
   const measures = Object.keys(fields).filter(k => fields[k] === 'numerical_measure')
-  const groups = Object.keys(fields).filter(k => ['categorical_dimension', 'boolean', 'geographic_dimension'].includes(fields[k]))
+  const groups = Object.keys(fields).filter(k => ['categorical_dimension', 'boolean', 'geographic_dimension'].includes(fields[k]) || initial.group_by?.includes(k))
   const group = draft.group_by?.[0] || ''
   const op = draft.operation
   const [filters, setFilters] = useState(initial.filters || [])
@@ -96,7 +96,10 @@ function Card({ item, id, version, fields, refresh, copy }) {
     try { await saveView(id, version, { ...bookmark,key:result.key }); refresh(); setNotice('Saved to this dataset.') }
     catch (error) { setNotice(errorMessage(error)) }
   }
-  const takeaway = result && <p className="chart-takeaway">{result.explanation}</p>
+  const takeaway = result && <div className="chart-takeaway">
+    {result.description && <p>{result.description}</p>}
+    <p>{result.explanation}</p>
+  </div>
   return <Panel title={shownTitle} description={[item.section,result?.figure.kind.replaceAll('_', ' '), 'Version ' + version].filter(Boolean).join(' · ')}>
     <ResourceState resource={resource}>{() => <>{takeaway}{plot}
       <details><summary>Calculation and coverage</summary><p>{result.definition}</p><p>{result.matched_rows} matching records</p>
@@ -137,7 +140,7 @@ export default function VisualizationGallery({ id, version, compact=false }) {
         <button className="button secondary small" onClick={() => setWide(!wide)}>{wide ? 'Grid layout' : 'Full-width layout'}</button></div>
         <div className="button-row">{saved.data?.map(s => <button className="text-link" key={s.id} onClick={() => {setSection('All sections');reopen(s.id)}}>Open {s.title} · v{s.version}</button>)}</div></>}
       {error && <p role="alert">{error}</p>}
-      <div className={'chart-gallery grid gap-4 '+ (wide ? '' : 'xl:grid-cols-2')}>{[...(compact ? data.candidates.slice(0,2) : data.candidates), ...extra].map((item,i) => (section === 'All sections' || item.section === section) &&
+      <div className={'chart-gallery grid gap-4 '+ (wide ? '' : 'xl:grid-cols-2')}>{[...(compact ? data.candidates.slice(0,4) : data.candidates), ...extra].map((item,i) => (section === 'All sections' || item.section === section) &&
         <Card key={data.version+'-'+i} item={item} version={item.version || data.version} fields={data.fields} id={id} refresh={saved.reload}
           copy={!compact && (next => setExtra(list => [...list,next]))} />)}</div></>}</ResourceState>
   </Panel>
