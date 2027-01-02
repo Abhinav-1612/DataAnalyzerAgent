@@ -1,19 +1,24 @@
+import { useEffect, useRef } from 'react'
 import ChartRenderer from './ChartRenderer'
 import { Panel } from './UI'
 import { number } from '../utils/format'
 
 const plottedLabel = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
-function profileBar(items, { color, axisTitle, suffix = '', maximum }) {
+const light = { blue: '#2459df', violet: '#7944ce' }
+const dark = { blue: '#80b4ff', violet: '#bf9bff' }
+
+function profileBar(items, { tone, axisTitle, suffix = '', maximum }) {
   const positions = items.map((_, index) => index)
   return {
+    darkMarker: { color: dark[tone] },
     data: [{
       type: 'bar',
       orientation: 'h',
       x: items.map((item) => item.value),
       y: positions,
       customdata: items.map((item) => plottedLabel(item.label)),
-      marker: { color },
+      marker: { color: light[tone] },
       hovertemplate: '%{customdata}<br>%{x:.4~g}' + suffix + '<extra></extra>',
     }],
     layout: {
@@ -33,12 +38,25 @@ function profileBar(items, { color, axisTitle, suffix = '', maximum }) {
 }
 
 export default function DatasetProfileCharts({ profile, version }) {
+  const grid = useRef(null)
+  useEffect(() => {
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        entry.target.classList.add('profile-entered')
+        observer.unobserve(entry.target)
+      }
+    }, { threshold: 0.15 })
+    for (const card of grid.current.children) observer.observe(card)
+    return () => observer.disconnect()
+  }, [version])
   const { columns, row_count: rows, column_count: width, missing_value_count: missing } = profile
   const filled = rows * width - missing
   const completeness = {
+    darkMarker: { colors: [dark.blue, dark.violet] },
     data: [{
       type: 'pie', labels: ['Filled', 'Missing'], values: [filled, missing], hole: 0.58,
-      marker: { colors: ['#b8883b', '#ae5355'] }, sort: false,
+      marker: { colors: [light.blue, light.violet] }, sort: false,
       textinfo: 'percent', textposition: 'inside',
       hovertemplate: '%{label}<br>%{value:,d} cells (%{percent})<extra></extra>',
     }],
@@ -61,7 +79,7 @@ export default function DatasetProfileCharts({ profile, version }) {
   }))
 
   return <Panel title="Dataset profile charts" description={'Computed from dataset version ' + version + '.'}>
-    <div className="profile-chart-grid">
+    <div className="profile-chart-grid" key={version} ref={grid}>
       <section className="profile-chart" aria-label="Cell completeness chart">
         <h3>Cell completeness</h3>
         <p>{number(filled)} filled · {number(missing)} missing</p>
@@ -70,14 +88,14 @@ export default function DatasetProfileCharts({ profile, version }) {
       <section className="profile-chart" aria-label="Column data types chart">
         <h3>Column data types</h3>
         <p>Number of columns with each detected type.</p>
-        <ChartRenderer chart={profileBar(types, { color: '#bd8b38', axisTitle: 'Columns' })}
+        <ChartRenderer chart={profileBar(types, { tone: 'blue', axisTitle: 'Columns' })}
           execution={'profile-v' + version + '-types'} />
       </section>
       <section className="profile-chart profile-chart-wide" aria-label="Missing values chart">
         <h3>Missing values by column</h3>
         {highestMissing.length ? <>
           <p>{incomplete.length > 10 ? 'Showing the 10 columns with the highest missing rates.' : 'Share of rows missing a value in each affected column.'}</p>
-          <ChartRenderer chart={profileBar(highestMissing, { color: '#ae5355', axisTitle: 'Missing rows', suffix: '%', maximum: 100 })}
+          <ChartRenderer chart={profileBar(highestMissing, { tone: 'violet', axisTitle: 'Missing rows', suffix: '%', maximum: 100 })}
             execution={'profile-v' + version + '-missing'} />
         </> : <p>All columns are complete in this version.</p>}
       </section>

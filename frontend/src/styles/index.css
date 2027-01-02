@@ -430,6 +430,23 @@ progress { width: 100%; height: 7px; accent-color: var(--accent); }
 .profile-chart h3 { font-weight: 700; }
 .profile-chart p { color: var(--muted); font-size: 12px; margin: 3px 0 8px; }
 .profile-chart .chart-frame { height: 275px; border: 0; }
+@media screen and (prefers-reduced-motion: no-preference) {
+  .profile-entered { animation: profile-arrive .5s ease-out backwards; }
+  .profile-entered:first-child .chart-frame { animation: ring-arrive .7s cubic-bezier(.2,.75,.3,1) backwards; }
+  .profile-entered:not(:first-child) .chart-frame { animation: profile-sweep .7s .08s ease-out backwards; }
+}
+@keyframes profile-arrive {
+  from { opacity: .25; translate: 0 16px; }
+  to { opacity: 1; translate: none; }
+}
+@keyframes ring-arrive {
+  from { opacity: 0; transform: scale(.87); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes profile-sweep {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
 .result-details { border: 1px solid var(--line); padding: 8px 10px; border-radius: 8px; font-size: 13px; }
 .result-details summary { color: var(--secondary); font-weight: 680; }
 .result-details > :not(summary) { margin-top: 8px; }

@@ -157,6 +157,23 @@ test('production analytics workspace against FastAPI', { timeout: 200000 }, asyn
     }
     await gallery.locator('.chart-takeaway p:nth-child(2)').nth(3).waitFor(timeout)
     assert.equal(await gallery.locator('.chart-takeaway').count(), 4)
+    await completeness.scrollIntoViewIfNeeded()
+    await page.waitForSelector('.profile-chart.profile-entered')
+    const animation = plot => plot.evaluate(el => getComputedStyle(el.closest('.chart-frame')).animationName)
+    assert.equal(await animation(completeness), 'ring-arrive')
+    assert.equal(await animation(types), 'profile-sweep')
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    assert.equal(await animation(completeness), 'none')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    for (const [blue, violet, toggle] of [
+      ['#80b4ff', '#bf9bff', 'Use light theme'], ['#2459df', '#7944ce', 'Use dark theme'],
+    ]) {
+      await page.waitForFunction(color => document.querySelector('.profile-chart .js-plotly-plot').data[0].marker.colors[0] === color, blue, timeout)
+      assert.deepEqual(await completeness.evaluate(plot => plot.data[0].marker.colors), [blue, violet])
+      assert.equal(await types.evaluate(plot => plot.data[0].marker.color), blue)
+      assert.equal(await missing.evaluate(plot => plot.data[0].marker.color), violet)
+      await button(toggle).click()
+    }
     await link('Data Preview').click()
     await page.getByText('Aster', { exact: true }).first().waitFor(timeout)
     await link('Column Analysis').click()

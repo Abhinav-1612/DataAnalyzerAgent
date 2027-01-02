@@ -32,7 +32,9 @@ export default function PlotlyCanvas({ chart, execution }) {
   const grid = dark ? '#354b67' : '#dce5f3'
   const axis = (options) => ({ gridcolor: grid, zerolinecolor: grid, ...options })
   return <Plot
-    data={chart.data.map(trace => readableTrace(trace, chart))}
+    data={chart.data.map(trace => readableTrace(
+      dark && chart.darkMarker ? { ...trace, marker: chart.darkMarker } : trace, chart
+    ))}
     layout={{
       ...layout, autosize: true, paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
       uniformtext: { minsize: 11, mode: 'hide' },
